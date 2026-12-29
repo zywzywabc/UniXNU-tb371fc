@@ -1,0 +1,10 @@
+#!/bin/bash
+# Builds Tb371fcAudio.driver from the single-source hal/Tb371fcAudioPlugIn.c, signed ad hoc, into OUTDIR.
+#   build.sh OUTDIR ABIDIR     ABIDIR holds ShengAudioAbi.h (the kernel package folder)
+set -eu
+H=$(cd "$(dirname "$0")" && pwd); HAL="$H/../../../hal"; B=$1/Tb371fcAudio.driver; S=$(xcrun --sdk macosx --show-sdk-path)
+rm -rf "$B"; mkdir -p "$B/Contents/MacOS"; cp "$HAL/Info.plist" "$B/Contents/"
+xcrun clang -target arm64e-apple-macos27.0 -isysroot "$S" -I "$2" -I "$HAL" -O2 -g0 -Wall -Wextra -Werror -bundle -fvisibility=hidden \
+  -framework CoreFoundation -framework IOKit "$HAL/Tb371fcAudioPlugIn.c" -o "$B/Contents/MacOS/Tb371fcAudio"
+codesign --force --sign - --pagesize 4096 --identifier org.unixnu.tb371fc.audio "$B"; codesign --verify --strict "$B"
+codesign --display --verbose=4 "$B" 2>&1 | grep '^CDHash='

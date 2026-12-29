@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.unixnu.wifi.supplicant</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>IFACE=$(/usr/sbin/networksetup -listallhardwareports 2&gt;/dev/null | /usr/bin/awk '/Hardware Port: Wi-Fi/{f=1;next} f&amp;&amp;/Device:/{print $2;exit}'); [ -n "$IFACE" ] || IFACE=en0; if /usr/sbin/sysctl -n kern.bootargs 2&gt;/dev/null | /usr/bin/grep -q 'tb371fc-wifi-diag=1'; then ( [ -f /var/tmp/tb371fc_wifi_diag.done ] || { /usr/bin/touch /var/tmp/tb371fc_wifi_diag.done; /bin/sleep 35; { echo "=== TB371FC-WIFI-DIAG START ==="; /usr/sbin/networksetup -listallhardwareports 2&gt;&amp;1; echo "--- getairportpower ---"; /usr/sbin/networksetup -getairportpower "$IFACE" 2&gt;&amp;1; echo "--- ifconfig ---"; /sbin/ifconfig "$IFACE" 2&gt;&amp;1; echo "--- scutil AirPort ---"; printf "show State:/Network/Interface/%s/AirPort\n" "$IFACE" | /usr/sbin/scutil 2&gt;&amp;1; echo "--- airportd log ---"; /usr/bin/log show --last 3m --predicate 'process == "airportd"' --info 2&gt;&amp;1 | /usr/bin/tail -n 60; echo "=== TB371FC-WIFI-DIAG END ==="; } | /usr/bin/tee /var/tmp/tb371fc_wifi_diag.txt &gt;/dev/console 2&gt;&amp;1; } ) &amp; fi; exec /private/var/ngpu/bin/unixnu-wpa_supplicant -i "$IFACE" -D sheng -c /private/var/ngpu/etc/wifi/wpa_supplicant.conf -s</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>2</integer>
+	<key>UserName</key>
+	<string>root</string>
+</dict>
+</plist>

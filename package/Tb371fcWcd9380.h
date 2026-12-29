@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// Public interface for tb371fc's WCD9380 codec + SoundWire v1.5.1 internal mic & analog USB-C audio driver.
+#ifndef TB371FC_WCD9380_H
+#define TB371FC_WCD9380_H
+
+#include <stdint.h>
+#include "Wcd9380Board.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Boot-log status row and counters (consumed by BootRamoops.c or diagnostics).
+extern char tb371fc_wcd9380_row[128];
+extern volatile uint32_t tb371fc_wcd9380_stage_req;
+extern volatile uint32_t tb371fc_wcd9380_stage_done;
+extern volatile uint32_t tb371fc_wcd9380_swr1_ver;
+extern volatile uint32_t tb371fc_wcd9380_swr2_ver;
+extern volatile uint32_t tb371fc_wcd9380_variant;
+extern volatile uint32_t tb371fc_wcd9380_micbias_mask;
+extern volatile uint32_t tb371fc_wcd9380_usbc_audio_mode;
+extern volatile uint32_t tb371fc_wcd9380_capture_active;
+extern volatile int tb371fc_wcd9380_error;
+
+// Staged entry point invoked from LegacyDisplayProbe.cpp's late probe (boot arg: tb371fc-wcd9380=<0..4>).
+void tb371fc_wcd9380_probe(void);
+
+// Decoupled callback for FSA4480 USB-C analog audio switch (package/Tb371fcUsbC.cpp) to notify attach/detach.
+int tb371fc_wcd9380_notify_usb_audio(enum wcd_usbc_audio_mode mode);
+
+// Enable/disable internal analog microphone bias rails (bitmask bits 0..3 -> MICBIAS1..4 at 2750 mV).
+int tb371fc_wcd9380_set_micbias(uint32_t mask);
+
+// Select active Darwin CoreAudio 'Codec' microphone sources ('imic'/'smic'/'fmic'/'lmic') and update MICBIAS rails.
+int tb371fc_wcd9380_select_mic_sources(const uint32_t *fourccs, size_t count);
+
+// Enable/disable internal analog mic capture path (MICBIAS1/3 for primary AMICs + capture telemetry).
+int tb371fc_wcd9380_capture_set(int active);
+
+#ifdef __cplusplus
+}
+
+#ifdef KERNEL
+#include <IOKit/IOService.h>
+
+class Tb371fcWcd9380 : public IOService {
+    OSDeclareDefaultStructors(Tb371fcWcd9380)
+
+public:
+    bool start(IOService *provider) override;
+    void stop(IOService *provider) override;
+    IOReturn setProperties(OSObject *properties) override;
+    void publishTelemetry(void);
+};
+#endif
+#endif
+
+#endif

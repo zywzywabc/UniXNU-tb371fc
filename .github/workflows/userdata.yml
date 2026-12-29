@@ -1,0 +1,83 @@
+name: userdata
+
+# Builds the raw userdata partition image of the macOS 27.3 profile (the unchanged OS,
+# Cryptex1,SystemOS and Cryptex1,AppOS disk images behind the SHNGROOT manifest) on a
+# macOS runner with hdiutil, then publishes it as a GitHub Release split into <2 GiB parts
+# (GitHub limits one release asset to 2 GiB; the image is ~13.4 GiB).
+on:
+  workflow_dispatch:
+    inputs:
+      unixnu_ref:
+        description: "UniXNU core ref (empty: match this branch if it exists on UniXNU/UniXNU, else main)"
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: userdata-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  userdata:
+    runs-on: macos-26
+    timeout-minutes: 360
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - name: resolve refs
+        id: refs
+        env:
+          INPUT_UNIXNU_REF: ${{ inputs.unixnu_ref }}
+          BRANCH_NAME: ${{ github.ref_name }}
+        run: |
+          if [ -n "$INPUT_UNIXNU_REF" ]; then
+            echo "unixnu_ref=$INPUT_UNIXNU_REF" >> "$GITHUB_OUTPUT"
+          elif [ -n "$BRANCH_NAME" ] && git ls-remote --exit-code --heads "https://github.com/UniXNU/UniXNU.git" "$BRANCH_NAME" >/dev/null 2>&1; then
+            echo "unixnu_ref=$BRANCH_NAME" >> "$GITHUB_OUTPUT"
+          else
+            echo "unixnu_ref=main" >> "$GITHUB_OUTPUT"
+          fi
+          df -h /
+      - uses: actions/checkout@v4
+        with:
+          path: device
+      - uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: ${{ steps.refs.outputs.unixnu_ref }}
+          path: UniXNU
+      - name: tools
+        run: brew install blacktop/tap/ipsw
+      - name: build userdata image
+        working-directory: device
+        run: |
+          set -euo pipefail
+          python3 ../UniXNU/unixnu build userdata -D "$PWD" --os macos-27
+          OUT=../UniXNU/out/tb371fc/macos-27.3-26C5035r/tb371fc_macos/userdata
+          ls -l "$OUT"
+          cat "$OUT/userdata-root.json"
+          df -h /
+      - name: publish
+        working-directory: device
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          OUT=../UniXNU/out/tb371fc/macos-27.3-26C5035r/tb371fc_macos/userdata
+          IMG="$OUT/userdata-root.img"
+          test -f "$IMG"
+          SHA=$(shasum -a 256 "$IMG" | cut -d' ' -f1)
+          SIZE=$(stat -f%z "$IMG")
+          TAG="userdata-macos-27.3-26C5035r-$(date -u +%Y%m%d-%H%M%S)"
+          echo "tag=$TAG sha256=$SHA size=$SIZE"
+          # the extracted IPSW cache is no longer needed; free the disk before splitting
+          rm -rf ../UniXNU/out/ipsw
+          split -b 1900m "$IMG" "$OUT/userdata-root.img.part-"
+          rm -f "$IMG"
+          printf '%s  userdata-root.img\n' "$SHA" > "$OUT/userdata-root.img.sha256"
+          gh release create "$TAG" --title "TB371FC userdata-root.img (macOS 27.3, 26C5035r)" \
+            --notes "SHNGROOT userdata image for TB371FC: OS + Cryptex1,SystemOS + Cryptex1,AppOS of macOS 27.3 (26C5035r). Reassemble: cat userdata-root.img.part-* > userdata-root.img; verify sha256 from userdata-root.img.sha256; fastboot flash userdata userdata-root.img"
+          gh release upload "$TAG" "$OUT"/userdata-root.img.part-* "$OUT/userdata-root.json" "$OUT/userdata-root.img.sha256"
+          echo "published $TAG"

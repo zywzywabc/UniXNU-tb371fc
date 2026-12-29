@@ -1,0 +1,186 @@
+name: Build Tb371fcHakiosMetal Bundle (Mesa IR3)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mesa_ref:
+        description: "Mesa git tag/branch for libfreedreno_ir3"
+        required: false
+        default: "mesa-25.0.0"
+
+permissions:
+  contents: read
+
+jobs:
+  build-hakios-metal-ir3:
+    runs-on: macos-15
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          brew install meson ninja cmake python@3 glslang bison flex
+          /opt/homebrew/bin/python3 -m pip install --user --break-system-packages mako pyyaml packaging || python3 -m pip install --user --break-system-packages mako pyyaml packaging
+
+      - name: Cache minimal static LLVM 19 (arm64e)
+        id: cache-llvm
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/llvm-arm64e-install
+          key: llvm-19.1.7-arm64e-minimal-v1
+
+      - name: Build minimal static LLVM 19 (arm64e)
+        if: steps.cache-llvm.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch llvmorg-19.1.7 https://github.com/llvm/llvm-project.git "${{ runner.temp }}/llvm-src"
+          # Build native arm64 llvm-min-tblgen first so macOS never SIGKILLs unsigned arm64e tablegen
+          cmake -S "${{ runner.temp }}/llvm-src/llvm" -B "${{ runner.temp }}/llvm-host-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DLLVM_TARGETS_TO_BUILD="" \
+            -DLLVM_INCLUDE_TESTS=OFF \
+            -DLLVM_INCLUDE_EXAMPLES=OFF \
+            -DLLVM_INCLUDE_BENCHMARKS=OFF \
+            -DLLVM_ENABLE_ZLIB=OFF \
+            -DLLVM_ENABLE_ZSTD=OFF \
+            -DLLVM_ENABLE_LIBXML2=OFF \
+            -DLLVM_ENABLE_RTTI=OFF \
+            -DLLVM_ENABLE_EH=OFF
+          ninja -C "${{ runner.temp }}/llvm-host-build" llvm-min-tblgen
+
+          cmake -S "${{ runner.temp }}/llvm-src/llvm" -B "${{ runner.temp }}/llvm-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=arm64e \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_CROSSCOMPILING=ON \
+            -DCMAKE_SYSTEM_NAME=Darwin \
+            -DCMAKE_SYSTEM_PROCESSOR=arm64 \
+            -DCMAKE_INSTALL_PREFIX="${{ runner.temp }}/llvm-arm64e-install" \
+            -DLLVM_NATIVE_TOOL_DIR="${{ runner.temp }}/llvm-host-build/bin" \
+            -DLLVM_TABLEGEN="${{ runner.temp }}/llvm-host-build/bin/llvm-min-tblgen" \
+            -DLLVM_TARGETS_TO_BUILD="" \
+            -DLLVM_BUILD_LLVM_DYLIB=OFF \
+            -DLLVM_LINK_LLVM_DYLIB=OFF \
+            -DLLVM_INCLUDE_TESTS=OFF \
+            -DLLVM_INCLUDE_EXAMPLES=OFF \
+            -DLLVM_INCLUDE_BENCHMARKS=OFF \
+            -DLLVM_ENABLE_ZLIB=OFF \
+            -DLLVM_ENABLE_ZSTD=OFF \
+            -DLLVM_ENABLE_LIBXML2=OFF \
+            -DLLVM_ENABLE_RTTI=OFF \
+            -DLLVM_ENABLE_EH=OFF \
+            -DLLVM_DISTRIBUTION_COMPONENTS="llvm-headers;llvm-config;LLVMAsmParser;LLVMBitReader;LLVMCore;LLVMIRReader;LLVMSupport;LLVMDemangle;LLVMBitstreamReader;LLVMRemarks;LLVMBinaryFormat;LLVMTargetParser"
+          ninja -C "${{ runner.temp }}/llvm-build" install-distribution
+
+      - name: Build Mesa static libfreedreno_ir3 + libnir + libmesa_util (arm64e)
+        env:
+          MESA_REF: ${{ inputs.mesa_ref || 'mesa-25.0.0' }}
+        run: |
+          set -euo pipefail
+          export PATH="$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH"
+          git clone --depth 1 --branch "$MESA_REF" https://gitlab.freedesktop.org/mesa/mesa.git "${{ runner.temp }}/mesa-src"
+          for p in ir3-dedup-preamble-slots.patch ir3-fuse-subgroup-reduce-clusters.patch ir3-opt-hoist-simplify-imul.patch; do
+            PATCH="${{ github.workspace }}/patches/mesa/$p"
+            if git -C "${{ runner.temp }}/mesa-src" apply --reverse --check "$PATCH" >/dev/null 2>&1; then
+              echo "Mesa patch already applied: $p"
+            else
+              git -C "${{ runner.temp }}/mesa-src" apply --check "$PATCH"
+              git -C "${{ runner.temp }}/mesa-src" apply "$PATCH"
+              echo "Applied Mesa patch: $p"
+            fi
+          done
+          python3 - "${{ runner.temp }}/mesa-src/src/freedreno/ir3/ir3_disk_cache.c" << 'PY'
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          s = p.read_text()
+          if "TB371FC_MACOS_STUB" not in s:
+              p.write_text("/* TB371FC_MACOS_STUB */\n#if defined(__APPLE__)\n#include \"ir3_shader.h\"\nvoid ir3_disk_cache_init(struct ir3_compiler *compiler) { (void)compiler; }\nvoid ir3_disk_cache_init_shader_key(struct ir3_compiler *compiler, struct ir3_shader *shader) { (void)compiler; (void)shader; }\nstruct ir3_shader_variant *ir3_retrieve_variant(struct blob_reader *blob, struct ir3_compiler *compiler, void *mem_ctx) { (void)blob; (void)compiler; (void)mem_ctx; return NULL; }\nvoid ir3_store_variant(struct blob *blob, const struct ir3_shader_variant *v) { (void)blob; (void)v; }\nbool ir3_disk_cache_retrieve(struct ir3_shader *shader, struct ir3_shader_variant *v) { (void)shader; (void)v; return false; }\nvoid ir3_disk_cache_store(struct ir3_shader *shader, struct ir3_shader_variant *v) { (void)shader; (void)v; }\n#else\n" + s + "\n#endif\n")
+          PY
+          SDK="$(xcrun --sdk macosx --show-sdk-path)"
+          cat > "${{ runner.temp }}/cross-arm64e.ini" << EOF
+          [binaries]
+          c = ['clang', '-arch', 'arm64e', '-isysroot', '${SDK}', '-mmacosx-version-min=15.0']
+          cpp = ['clang++', '-arch', 'arm64e', '-isysroot', '${SDK}', '-mmacosx-version-min=15.0']
+          objc = ['clang', '-arch', 'arm64e', '-isysroot', '${SDK}', '-mmacosx-version-min=15.0']
+          objcpp = ['clang++', '-arch', 'arm64e', '-isysroot', '${SDK}', '-mmacosx-version-min=15.0']
+          ar = 'ar'
+          strip = 'strip'
+
+          [host_machine]
+          system = 'darwin'
+          cpu_family = 'aarch64'
+          cpu = 'arm64e'
+          endian = 'little'
+          EOF
+          meson setup "${{ runner.temp }}/mesa-build" "${{ runner.temp }}/mesa-src" \
+            --cross-file "${{ runner.temp }}/cross-arm64e.ini" \
+            -Dbuildtype=release \
+            -Ddefault_library=static \
+            -Dplatforms= \
+            -Dgallium-drivers= \
+            -Dvulkan-drivers=freedreno \
+            -Dfreedreno-kmds= \
+            -Dglx=disabled \
+            -Degl=disabled \
+            -Dgles1=disabled \
+            -Dgles2=disabled \
+            -Dllvm=disabled \
+            -Dshader-cache=disabled \
+            -Dtools=freedreno
+          ninja -C "${{ runner.temp }}/mesa-build" \
+            src/freedreno/ir3/libfreedreno_ir3.a \
+            src/freedreno/common/libfreedreno_common.a \
+            src/freedreno/isa/libir3encode.a \
+            src/compiler/nir/libnir.a \
+            src/compiler/libcompiler.a \
+            src/util/libmesa_util.a \
+            src/util/blake3/libblake3.a \
+            src/c11/impl/libmesa_util_c11.a \
+            src/compiler/isaspec/libisaspec.a
+          find "${{ runner.temp }}/mesa-build" -name '*.a' | sort
+
+      - name: Build Tb371fcHakiosMetal NativeAdrenoMetal.bundle (ENABLE_MESA_IR3=1)
+        env:
+          ENABLE_MESA_IR3: "1"
+          MESA_SRC_DIR: ${{ runner.temp }}/mesa-src
+          MESA_BUILD_DIR: ${{ runner.temp }}/mesa-build
+        run: |
+          set -euo pipefail
+          # Wrap llvm-config so running it on macOS never hits SIGKILL on unsigned arm64e binaries
+          cat > "${{ runner.temp }}/llvm-config-arm64e.sh" << 'WRAP'
+          #!/usr/bin/env bash
+          PREFIX="__PREFIX__"
+          case "$*" in
+            *--includedir*) echo "$PREFIX/include" ;;
+            *--libdir*) echo "$PREFIX/lib" ;;
+            *--libs*)
+              echo -n "-L$PREFIX/lib "
+              for lib in LLVMBitReader LLVMIRReader LLVMAsmParser LLVMCore LLVMBitstreamReader LLVMRemarks LLVMBinaryFormat LLVMTargetParser LLVMSupport LLVMDemangle; do
+                if [ -f "$PREFIX/lib/lib${lib}.a" ]; then
+                  echo -n "-l${lib} "
+                fi
+              done
+              echo "-lcurses -lm -lpthread"
+              ;;
+            *--ldflags*) echo "-L$PREFIX/lib" ;;
+            *) echo "" ;;
+          esac
+          WRAP
+          sed -i '' "s|__PREFIX__|${{ runner.temp }}/llvm-arm64e-install|g" "${{ runner.temp }}/llvm-config-arm64e.sh"
+          chmod +x "${{ runner.temp }}/llvm-config-arm64e.sh"
+          export LLVM_CONFIG="${{ runner.temp }}/llvm-config-arm64e.sh"
+          export MACOSX27_SDK="$(xcrun --sdk macosx --show-sdk-path)"
+          mkdir -p out/macos-27.3
+          bash scripts/build-hakios-metal-bundle.sh out/macos-27.3/NativeAdrenoMetal-hakios.bundle
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tb371fc-hakios-metal-ir3-bundle
+          path: out/macos-27.3/NativeAdrenoMetal-hakios.bundle
+          retention-days: 14

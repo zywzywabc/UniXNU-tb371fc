@@ -1,0 +1,696 @@
+# Board description of the Lenovo TB371FC (spinel, SM8250-AC), Format 2, read by the unixnu build driver.
+#
+# Multi-OS configuration:
+#   - Default profile (--os 17):       ipados-17.7.11-21H461 (arm64,  xnu-10063.141.1, hardware-proven on tb371fc)
+#   - iPadOS 26 profile (--os 26):     ipados-26.5.2-23F84   (arm64e, xnu-12377.121.6, HAS_SW_PAC)
+#   - iPadOS 27 profile (--os 27):     ipados-27.0.1-24A446  (arm64e, xnu-12377.121.6, HAS_SW_PAC, iPad17,3)
+#   - macOS 27 profile (--os macos-27): macos-27.3-26C5035r  (arm64e, xnu-12377.121.6, HAS_SW_PAC, Mac17,11)
+#
+# SOFTWARE PAC ARCHITECTURE FOR ARMv8.2-A SM8250:
+#   SM8250 (Kryo 585: 4x Cortex-A55 + 4x Cortex-A77) is ARMv8.2-A and lacks hardware FEAT_PAuth (PAC).
+#   All arm64e profiles (iPadOS 26/27, macOS 27) enable CONFIG_XNU_SW_PAC=y (HAS_SW_PAC) with the
+#   3-tier Software PAC + ARMv8.3+ compatibility layer:
+#     - Tier 1: offline static Mach-O/prelink/shared-cache PAC rewriter (scripts/rewrite-arm64e-pac.py)
+#     - Tier 2: trap-once dynamic in-place code patcher (sw-pac-rewrite=1)
+#     - Tier 3: EL0+EL1 trap emulator + non-PAC XNU 12377 kernel guards (sw-pac=canonical|qarma)
+#   Hardware timebase stays 19.2 MHz in DTS/ADT and scales by exact 5/4 via timebase-hz=24000000.
+#   Note: arm64e (iPadOS 26/27 & macOS 27) hardware execution on SM8250 remains UNVERIFIED on tablet.
+
+schema_version = 2
+
+[board]
+name = "tb371fc"
+soc = "SM8250"
+soc_source = "sm8250"
+os_profile = "ipados-17.7.11-21H461"
+description = "Lenovo TB371FC (spinel, SM8250-AC)"
+kit = "tb371fc"
+
+[package]
+unixnu = "../UniXNU"
+
+[package.defconfig]
+"ipados-17.7.11-21H461" = "tb371fc_defconfig"
+"ipados-26.5.2-23F84" = "tb371fc_ipados26_defconfig"
+"ipados-27.0.1-24A446" = "tb371fc_ipados27_defconfig"
+"macos-27.3-26C5035r" = "tb371fc_macos_defconfig"
+
+[device_tree]
+source = "device:dts/tb371fc.dts"
+include_dirs = ["soc:dts"]
+
+[components]
+include = [
+  "ArmDTPlatform",
+  "ArmCpu",
+  "SoftwareAES",
+  "XnuPrelink",
+  "DarwinBoot",
+  "VerifiedRoot",
+  "VirtioMmioBlock",
+  "RamBlock",
+  "GopFramebuffer",
+  "AppleKeyStoreState",
+  "ShengHidInput",
+  "QcomGeniSpi",
+  "AdrenoPM4",
+  "AdrenoFirmware",
+  "ArmSmmu4K",
+  "AirNir",
+]
+
+# Android's userdata (sda34 on UFS LUN 0, 106.59 GiB), read from the tablet's GPT.
+# The selected OS profile supplies [userdata] windows:
+#   - ipados-17.7.11-21H461: OS, SystemOS
+#   - macos-27.3-26C5035r:   OS, SystemOS, App
+[userdata]
+first_lba = 0x327a28
+last_lba = 0x1327aff
+lba_bytes = 4096
+
+[kernel]
+defconfig = "tb371fc_defconfig"
+config_fragments = ["arch:configs/common.config", "soc:configs/sm8250.config"]
+patch_series = [
+  "arch:patches/xnu/series",
+  "soc:patches/xnu/series",
+  "os:patches/xnu/series",
+  "device:patches/xnu/series",
+]
+# Ordered archive builders for the default iPadOS 17.7.11 (arm64) kernel step.
+archives = [
+  "build-corecrypto-14.py",
+  "build-corecrypto-14.py --namespace",
+  "component:ArmDTPlatform",
+  "component:ArmCpu",
+  "component:SoftwareAES",
+  # drivers/Tb371fcUfs: the SM8250 host with the verified block device and root publication.
+  "build-tb371fc-ufs.py",
+  "build-arm-driver.py VirtioMmioBlock --verified-root",
+  "build-tb371fc-storage-bindings.py --component VirtioMmioBlock --directory build/virtio-mmio-block-verified",
+  "component:RamBlock",
+  "build-tb371fc-storage-bindings.py --component RamBlock --directory build/ram-block",
+  "build-software-aes-bindings.py",
+  "build-libpthread-kernel.py",
+  "build-link-stubs.py",
+  "build-platform-power.py",
+  # VerifiedRoot XNU crypto adapter & owner key anchor archive.
+  "build-verified-root-key.py",
+  # Adreno650 (NativeAdreno for Adreno 650) with GMU SMMU context, HFI kit, and A650 cold start.
+  "build-adreno650.py",
+  # QCA6390 hw2.0 (ath11k_pci) Wi-Fi stack archive.
+  "build-tb371fc-ath11k.py",
+  # Display, key store stand-in, HID input, touch, buttons, GPU probe, Wi-Fi PCIe0, and NativeBattery.
+  "build-gop-legacy-display.py",
+]
+
+[kernel.embedded_components]
+VirtioMmioBlock = "build-arm-driver.py VirtioMmioBlock --verified-root"
+AppleKeyStoreState = "build-gop-legacy-display.py"
+ShengHidInput = "build-gop-legacy-display.py"
+
+# Mu-Silicium tb371fc UEFI firmware (uefi-tb371fc, Kona SM8250) with UniXNU, ramdisk block device, and DarwinBoot.
+[firmware]
+config = "tb371fc"
+dsc = "Platforms/Lenovo/tb371fcPkg/tb371fc.dsc"
+fd = "Build/tb371fcPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
+# Companion UEFI tree: Denis0x00/uefi-j716f (Mu-Silicium base, recursive submodules) with
+# zy900114/uefi-tb371fc staged into Platforms/Lenovo/tb371fcPkg (see .github/workflows/package.yml).
+packages = [
+  "{uefi}",
+  "{uefi}/Platforms/Lenovo",
+  "{uefi}/Common/Mu",
+  "{uefi}/Common/Mu_OEM_Sample",
+  "{edk2}",
+  "{uefi}/Silicon/Qualcomm",
+  "{uefi}/Silicon/Silicium",
+  "{tree}/package",
+  "{tree}/drivers/DarwinBoot",
+]
+
+[firmware.defines]
+DEVICE_MODEL = "tb371fc"
+ENABLE_SECUREBOOT = 0
+
+[bootimg]
+# Compiled by the payload step from board.toml [device_tree] (ctx.tree = <out>/tree).
+dtb = "../device-tree/hardware.dtb"
+
+[payload]
+volume = "TB371FCESP"
+size_mib = 192
+loader = "firmware"
+title = "Lenovo TB371FC: iPadOS 17.7.11"
+# DRAM banks: 0x80000000+0x37700000, 0xc0000000+0x1c0000000, 0x800000000+0x200000000.
+dram_size = "0x200000000"   # TB371FC 8 GiB SKU: top 0x200000000 (RAM log at 0x1f9000000 + 256 KiB)
+skip_setup_tool = "scripts/seed-data-skip-setup.py"
+skip_setup_args = ["--no-auto-dim", "--plain-framebuffer"]
+panic_screen = true
+trust_cache_sha256 = [
+  "7416ca4f8377146626bb284e2133c76bee6cb4e3ee0af5d648b186235a7323a7",
+  "8900d6a93d7a59ce1a872a5c081e559f4240a218f97e12d44d22dda46644d68f",
+]
+kernel_args = [
+  "-v",
+  "serial=3",
+  "debug=0x14e",
+  "kt_fixed_zones=120",
+  "armcpu-diagnostics=1",
+  "pmgr=2",
+  "-no_slto_panic",
+  "ml-timeout-lock-panic-scale=40",
+  "native-ufs-root=1",
+  "native-ufs-diagnostics=1",
+  "sheng-data-persist=2",
+  "-no_corpses",
+  "sheng-disable-jobs=com.apple.identityservicesd,com.apple.locationd,com.apple.CommCenter,com.apple.bluetoothd,com.apple.PerfPowerServices,com.apple.iomfb_fdr_loader",
+  "sheng-disable-watchdogd=1",
+  "offline-mobile-graphics-load=1",
+  "offline-legacy-register=1",
+  "offline-legacy-phase=4",
+  "offline-legacy-gop=1",
+  "offline-legacy-unit-scale=2",
+  "offline-legacy-pm=1",
+  "offline-legacy-validate=1",
+  "offline-legacy-transfer=1",
+  "offline-legacy-cpu-present=1",
+  "offline-key-events=1",
+  "sheng-aks=1",
+  "offline-hid-input=1",
+  "offline-hid-home=1",
+  "sheng-touch-hid=1",
+  "sheng-vsync=120",
+  "sheng-vsync-fixed=1",
+  "tb371fc-restart-after=240",
+  "tb371fc-restart-crashes=3",
+  "sheng-smp=1",
+  "armcpu-self-ipi=1",
+  "armcpu-spi-ipi=1",
+  "tb371fc-cpufreq=1",
+  "tb371fc-touch=5",
+  "tb371fc-battery=1",
+  "tb371fc-wifi=1",
+  "tb371fc-gpu=12",
+  "sheng-gpu-addon=1",
+  "sheng-fb-gpu=1",
+]
+
+[payload.adt]
+tool = "scripts/make-tb371fc-adt.py"
+chip_id = "207"
+owned_memory_size = "0x170000000"   # TODO: confirm contiguous window from UEFI memory map (pipa placeholder)
+root_match_volume_uuid = "04769D26-2CA0-4825-B443-E2E5F88300F2"
+cpu_regs = "0,0x100,0x200,0x300,0x400,0x500,0x600,0x700"
+psci_method = "smc"
+packed_data_ramdisk = true
+ipad_identity = true
+unique_chip_id = "required"
+
+[adt.chosen.u32]
+# SM8250 has no Apple CTRR hardware; kernel text stays writable by hardware.
+kernel-ctrr-to-be-enabled = 0
+
+[adt.defaults.u32]
+sleep-disabled = 1
+
+[adt.product.string]
+model = "lenovo,tb371fc"
+
+[adt.buttons.string]
+compatible = "buttons"
+device_type = "buttons"
+
+[adt.buttons.strings]
+button-names = ["hold", "voldown", "volup"]
+
+[adt.buttons.u32]
+home-button-type = 2
+
+# ============================================================================
+# macOS 27.3 (26C5035r) override — selected via `--os macos-27`
+# ============================================================================
+[os_overrides."macos-27.3-26C5035r"]
+remove = [
+  "payload.skip_setup_tool",
+  "payload.skip_setup_args",
+  "payload.trust_cache_sha256",
+  "payload.adt.ipad_identity",
+  "adt.buttons",
+  "adt.product.u32.partially-occluded-display",
+]
+
+[os_overrides."macos-27.3-26C5035r".components]
+# Adreno740 is selected for its NativeAdrenoABI.h: build-native-metal-plugin.py and
+# build-turnip-darwin.py pass $TREE/drivers/Adreno740 as the Turnip Darwin ABI include dir.
+# It carries no "component:" archive entry, so its kernel archive is not linked here: the
+# [*.kernel.embedded_components] tables below credit it to the board display archive, which is
+# what kernel.archive_plan() requires for every selected component that has a kernel build recipe.
+include = [
+  "ArmDTPlatform",
+  "ArmCpu",
+  "XnuPrelink",
+  "DarwinBoot",
+  "VerifiedRoot",
+  "VirtioMmioBlock",
+  "RamBlock",
+  "GopFramebuffer",
+  "SoftwareAES",
+  "AppleKeyStoreState",
+  "ShengHidInput",
+  "QcomGeniSpi",
+  "AdrenoPM4",
+  "AdrenoFirmware",
+  "Adreno740",
+  "ArmSmmu4K",
+  "AirNir",
+]
+
+[os_overrides."macos-27.3-26C5035r".kernel]
+defconfig = "tb371fc_macos_defconfig"
+config_fragments = [
+  "arch:configs/common.config",
+  "soc:configs/sm8250.config",
+  "os:configs/macos.config",
+]
+patch_series = [
+  "arch:patches/xnu/series",
+  "soc:patches/xnu-12377/series",
+  "os:patches/xnu/series",
+  "device:patches/xnu/series",
+  "device:patches/xnu-12377/series",
+]
+# NOTE: build-gop-legacy-display.py embeds both ShengHidInput and AppleKeyStoreState (mapped in
+# [kernel.embedded_components]) and currently carries iPadOS 17.7.11 (arm64-apple-ios17.0 /
+# 0xfffffff0...) class bindings. Linking the display stack against macOS 27.3 (26C5035r /
+# xnu-12377 / arm64e) additionally requires generating 26C5035r class fixtures from the macOS 27.3
+# kernelcache (analogous to UniXNU-sheng's build-gop-legacy-display-27.py).
+archives = [
+  "build-corecrypto-14.py",
+  "build-corecrypto-14.py --namespace",
+  "component:ArmDTPlatform",
+  "build-tb371fc-armcpu.py",
+  "build-libpthread-kernel.py",
+  "build-tb371fc-ufs.py",
+  "build-link-stubs.py",
+  "build-platform-power.py",
+  "build-verified-root-key.py",
+  "build-adreno650.py",
+  "build-tb371fc-ath11k.py",
+  "build-gop-legacy-display.py",
+  "build-fileset-release-reference.py --tree .",
+]
+
+[os_overrides."macos-27.3-26C5035r".kernel.embedded_components]
+ArmCpu = "build-tb371fc-armcpu.py"
+RamBlock = "build-tb371fc-ufs.py"
+VirtioMmioBlock = "build-tb371fc-ufs.py"
+SoftwareAES = "build-gop-legacy-display.py"
+Adreno740 = "build-gop-legacy-display.py"
+
+[os_overrides."macos-27.3-26C5035r".payload]
+timeout = 1
+size_mib = 224
+panic_screen = false
+title = "Lenovo TB371FC: macOS 27.3 (26C5035r)"
+# Timebase reconciliation:
+#   SM8250's architectural counter (CNTFRQ_EL0) runs at 19.2 MHz, which stays as 19200000 in
+#   dts/tb371fc.dts and make-tb371fc-adt.py. Passing timebase-hz=24000000 activates UniXNU's
+#   macos-droidvm-k27-parity.patch (native_virtual_timebase), scaling hardware counter ticks
+#   by exact 5/4 (24 MHz / 19.2 MHz) so macOS 27 CoreAudio, Swift clocks, and userspace see
+#   a 24 MHz timebase; timebase-user=1 enables scaled userspace reads.
+# Batch 2 opt-in bring-up boot args (default off to preserve headroom under DarwinBoot's 1000B limit;
+# pass via `--kernel-arg`): tb371fc-usbc=1..4, tb371fc-fastcharge=1..4, tb371fc-kbd=1..4, tb371fc-pen=1..4,
+# tb371fc-wcd9380=1..4, tb371fc-sensors=1..3, tb371fc-sleep=1..3.
+# Both default and [payload.install] confirm_args stay below DarwinBoot's 1000-byte command line limit.
+kernel_args = [
+  "debug=0x14e",
+  "kt_fixed_zones=120",
+  "-no_slto_panic",
+  "use_contiguous_hint=1",
+  "apfs-boot-shim=1",
+  "acm_fastsim=1",
+  "timebase-hz=24000000",
+  "timebase-user=1",
+  "sw-pac=canonical",
+  "sw-pac-rewrite=1",
+  "cs-lazy=1",
+  "arm64_maxoffset=0x7ffe000000",
+  "boot-payload-release=1",
+  "armcpu-edge=1",
+  "native-ufs-root=1",
+  "native-ufs-root-noverify=1",
+  "sheng-data-persist=2",
+  "offline-mobile-graphics-load=1",
+  "offline-legacy-register=1",
+  "offline-legacy-phase=4",
+  "offline-legacy-gop=1",
+  "offline-legacy-unit-scale=2",
+  "offline-legacy-pm=1",
+  "offline-legacy-validate=1",
+  "offline-legacy-transfer=1",
+  "offline-legacy-retire=1",
+  "fb-half=2",
+  "offline-key-events=1",
+  "aks=1",
+  "aks-sls=3",
+  "aks-data-identity=2",
+  "aks-keybag=1",
+  "offline-hid-input=1",
+  "dpu-vblank=1",
+  "vsync=120",
+  "vsync-fixed=1",
+  "tb371fc-backlight=4",
+  "ca-triple-buffer=1",
+  "ca-free-wakeup=1",
+  "lite=2",
+  "smp=1",
+  "armcpu-self-ipi=1",
+  "armcpu-spi-ipi=1",
+  "tb371fc-touch=5",
+  "tb371fc-battery=1",
+  "adsp=4",
+  "tb371fc-gpu=12",
+  "gpu-addon=1",
+  "gpu-bundle-system=1",
+  "fb-gpu=1",
+  "sheng-disable-watchdogd=1",
+  "wdt=-1",
+  "ci-mps=0",
+  "tb371fc-perf=1",
+  "dpu-scanout=2",
+  "dpu-ubwc=2",
+  "ca-fb-8bit=1",
+  "sw-pac-cs-relax=1",
+  # tb371fc-extra omitted: policy default is stage 0 (same as tb371fc-extra=0). The
+  # literal flag pushed the command line past DarwinBoot's 1000-byte limit.
+]
+# 26C5035r QuartzCore 8-bit BGRA scanout fixup (dyld_shared_cache_arm64e.03); paired with
+# supportsExtendedXR10Formats=NO in NativeAdrenoMetalV2.mm to prevent 'b3a8'/XR10 fallback.
+text_fixups = ["dyld_shared_cache_arm64e.03,5de1134,08060037,13000014"]
+
+[os_overrides."macos-27.3-26C5035r".payload.install]
+title = "Initialize macOS Data and boot"
+confirm = "Erase macOS Data and initialize it from this installation seed?"
+confirm_titles = ["Initialize Data and boot"]
+confirm_args = ["data-reset=1"]
+
+[os_overrides."macos-27.3-26C5035r".adt.defaults.u32]
+# Required by macOS 27.3 watchdogd/AMFI (backs kern.hv_vmm_present; without it watchdogd SIGTRAPs 3x and panics).
+sleep-disabled = 1
+vmm-present = 1
+# Without /defaults/kern.maxvnodes, XNU falls back to 1024 vnodes and hits vnode-limit jetsam kills (Test 4z6).
+"kern.maxvnodes" = 49152
+
+[os_overrides."macos-27.3-26C5035r".adt.product.u32]
+# Xiaomi Pad 6 has an unoccluded rectangular 1800x2880 panel:
+#   - partially-occluded-display is presence-only in libMobileGestalt (removed above).
+#   - artwork-device-subtype=0 suppresses CoreUI Eraserhead_1986 SafeAperture/notch modes in SkyLight.
+"artwork-device-subtype" = 0
+"has-round-cornered-mac-display" = 0
+
+[os_overrides."macos-27.3-26C5035r".payload.adt]
+# T6050 chip ID for Mac17,11 (from UniXNU profiles/os/macos-27.3-26C5035r/profile.toml).
+chip_id = "6050"
+owned_memory_size = "0x170000000"   # TODO: confirm contiguous window from UEFI memory map (pipa placeholder)
+owned_memory_excluded_ranges = 64
+loader_inputs = true
+owned_memory_outside_ranges = 64
+root_match_volume_uuid = "84581E99-85BE-4957-AC53-2947E887B3E4"
+macos_identity = true
+
+[os_overrides."macos-27.3-26C5035r".payload.runtime]
+tool = "scripts/build-boot-runtime.py"
+target = "macos27"
+build = "26C5035r"
+gpu_addon = true
+# Pins the new Data volume's UUID to [payload.adt] root_match_volume_uuid, which the payload
+# hands to the kernel as /chosen/root-matching; without it a first-install seed gets a random
+# UUID and macOS waits for a root device that never appears.
+data_seed_tool = "scripts/make-tb371fc-data-seed.py"
+skip_setup = false
+# Sized for the 64 GiB userdata window declared in [userdata] (0x327a28..0x1327aff,
+# 4096-byte LBAs): OS (~10.9 GiB) + SystemOS (~2.4 GiB) + App (~0.05 GiB)
+# + 1 GiB log reserve + 44 GiB Data = ~58.4 GiB <= 64 GiB with safe clearance.
+data_gib = 44
+# IPSW trust modules whose CodeDirectories the runtime turns into the owner trust cache that
+# carries the source-built GPU addon, boot shims and audio/Wi-Fi/BT bundles.
+trust_components = ["StaticTrustCache", "Cryptex1,SystemTrustCache", "Cryptex1,AppTrustCache"]
+boot_shims = true
+audio_tool = "scripts/build-tb371fc-audio-hal.py"
+audio_target = "arm64e-apple-macos27.0"
+wifi_target = "macos27"
+bluetooth_target = "macos27"
+wifi_bin_prefix = "bin"
+
+[os_overrides."macos-27.3-26C5035r".bootimg]
+template = false
+
+# ============================================================================
+# iPadOS 27.0.1 (24A446, iPad17,3 / J820AP) override — selected via `--os 27`
+# ============================================================================
+[os_overrides."ipados-27.0.1-24A446"]
+remove = [
+  "payload.trust_cache_sha256",
+]
+
+[os_overrides."ipados-27.0.1-24A446".components]
+include = [
+  "ArmDTPlatform",
+  "ArmCpu",
+  "XnuPrelink",
+  "DarwinBoot",
+  "VerifiedRoot",
+  "VirtioMmioBlock",
+  "RamBlock",
+  "GopFramebuffer",
+  "AppleKeyStoreState",
+  "ShengHidInput",
+  "QcomGeniSpi",
+  "AdrenoPM4",
+  "AdrenoFirmware",
+  "Adreno740",
+  "ArmSmmu4K",
+  "AirNir",
+]
+
+[os_overrides."ipados-27.0.1-24A446".kernel]
+defconfig = "tb371fc_ipados27_defconfig"
+config_fragments = [
+  "arch:configs/common.config",
+  "soc:configs/sm8250.config",
+  "os:configs/ipados.config",
+]
+patch_series = [
+  "arch:patches/xnu/series",
+  "soc:patches/xnu-12377/series",
+  "os:patches/xnu/series",
+  "device:patches/xnu/series",
+  "device:patches/xnu-12377/series",
+]
+archives = [
+  "build-corecrypto-14.py",
+  "build-corecrypto-14.py --namespace",
+  "component:ArmDTPlatform",
+  "component:ArmCpu",
+  "build-libpthread-kernel.py",
+  "build-tb371fc-ufs.py",
+  "build-link-stubs.py",
+  "build-platform-power.py",
+  "build-verified-root-key.py",
+  "build-adreno650.py",
+  "build-tb371fc-ath11k.py",
+  "build-gop-legacy-display.py",
+  "build-fileset-release-reference.py --tree .",
+]
+
+[os_overrides."ipados-27.0.1-24A446".kernel.embedded_components]
+RamBlock = "build-tb371fc-ufs.py"
+VirtioMmioBlock = "build-tb371fc-ufs.py"
+Adreno740 = "build-gop-legacy-display.py"
+
+[os_overrides."ipados-27.0.1-24A446".payload]
+timeout = 2
+size_mib = 224
+title = "Lenovo TB371FC: iPadOS 27.0.1 (24A446, SW-PAC)"
+# Uses 3-tier SW-PAC (sw-pac=canonical, sw-pac-rewrite=1) + 19.2 MHz -> 24 MHz timebase scaling.
+# Batch 2/3 opt-in bring-up args (tb371fc-usbc, tb371fc-fastcharge, tb371fc-kbd, tb371fc-pen, tb371fc-wcd9380,
+# tb371fc-sensors, tb371fc-sleep, tb371fc-venus) stay default-off to preserve headroom under 1000 bytes.
+kernel_args = [
+  "debug=0x14e",
+  "kt_fixed_zones=120",
+  "-no_slto_panic",
+  "ml-timeout-lock-panic-scale=40",
+  "use_contiguous_hint=0",
+  "timebase-hz=24000000",
+  "sw-pac=canonical",
+  "sw-pac-rewrite=1",
+  "armcpu-edge=1",
+  "pmgr=2",
+  "native-ufs-root=1",
+  "native-ufs-diagnostics=1",
+  "sheng-data-persist=2",
+  "-no_corpses",
+  "sheng-disable-watchdogd=1",
+  "offline-mobile-graphics-load=1",
+  "offline-legacy-register=1",
+  "offline-legacy-phase=4",
+  "offline-legacy-gop=1",
+  "offline-legacy-unit-scale=2",
+  "offline-legacy-pm=1",
+  "offline-legacy-validate=1",
+  "offline-legacy-transfer=1",
+  "offline-key-events=1",
+  "sheng-aks=1",
+  "offline-hid-input=1",
+  "offline-hid-home=1",
+  "sheng-touch-hid=1",
+  "sheng-vsync=120",
+  "sheng-vsync-fixed=1",
+  "sheng-smp=1",
+  "armcpu-self-ipi=1",
+  "armcpu-spi-ipi=1",
+  "tb371fc-cpufreq=1",
+  "tb371fc-touch=5",
+  "tb371fc-battery=1",
+  "tb371fc-wifi=1",
+  "tb371fc-backlight=1",
+  "tb371fc-bt=4",
+  "tb371fc-audio=1",
+  "tb371fc-usb=5",
+  "tb371fc-usbc=4",
+  "tb371fc-kbd=4",
+  "tb371fc-thermal=2",
+  "tb371fc-gpu=12",
+  "sheng-gpu-addon=1",
+  "sheng-fb-gpu=1",
+  "tb371fc-restart-after=240",
+]
+
+[os_overrides."ipados-27.0.1-24A446".payload.adt]
+# 0x8142 (33090), chip_id of iPad17,3 / J820AP (from profiles/os/ipados-27.0.1-24A446/profile.toml).
+chip_id = "8142"
+owned_memory_size = "0x170000000"   # TODO: confirm contiguous window from UEFI memory map (pipa placeholder)
+owned_memory_excluded_ranges = 64
+loader_inputs = true
+owned_memory_outside_ranges = 64
+root_match_volume_uuid = "2F8E6EED-68D5-4261-B8A3-12571BAA2DD4"
+
+[os_overrides."ipados-27.0.1-24A446".payload.runtime]
+target = "ipados27"
+build = "24A446"
+gpu_addon = true
+# Must fit the 64 GiB userdata window declared in [userdata] (see macOS 27 runtime notes).
+data_gib = 44
+trust_components = ["StaticTrustCache", "Cryptex1,SystemTrustCache"]
+
+# ============================================================================
+# iPadOS 26.5.2 (23F84, iPad17,3 / J820AP) override — selected via `--os 26`
+# ============================================================================
+[os_overrides."ipados-26.5.2-23F84"]
+remove = [
+  "payload.trust_cache_sha256",
+]
+
+[os_overrides."ipados-26.5.2-23F84".components]
+include = [
+  "ArmDTPlatform",
+  "ArmCpu",
+  "XnuPrelink",
+  "DarwinBoot",
+  "VerifiedRoot",
+  "VirtioMmioBlock",
+  "RamBlock",
+  "GopFramebuffer",
+  "AppleKeyStoreState",
+  "ShengHidInput",
+  "QcomGeniSpi",
+  "AdrenoPM4",
+  "AdrenoFirmware",
+  "ArmSmmu4K",
+  "AirNir",
+]
+
+[os_overrides."ipados-26.5.2-23F84".kernel]
+defconfig = "tb371fc_ipados26_defconfig"
+config_fragments = [
+  "arch:configs/common.config",
+  "soc:configs/sm8250.config",
+  "os:configs/ipados.config",
+]
+patch_series = [
+  "arch:patches/xnu/series",
+  "soc:patches/xnu-12377/series",
+  "os:patches/xnu/series",
+  "device:patches/xnu/series",
+  "device:patches/xnu-12377/series",
+]
+archives = [
+  "build-corecrypto-14.py",
+  "build-corecrypto-14.py --namespace",
+  "component:ArmDTPlatform",
+  "component:ArmCpu",
+  "build-libpthread-kernel.py",
+  "build-tb371fc-ufs.py",
+  "build-link-stubs.py",
+  "build-platform-power.py",
+  "build-verified-root-key.py",
+  "build-adreno650.py",
+  "build-tb371fc-ath11k.py",
+  "build-gop-legacy-display.py",
+]
+
+[os_overrides."ipados-26.5.2-23F84".kernel.embedded_components]
+RamBlock = "build-tb371fc-ufs.py"
+VirtioMmioBlock = "build-tb371fc-ufs.py"
+
+[os_overrides."ipados-26.5.2-23F84".payload]
+timeout = 2
+size_mib = 224
+title = "Lenovo TB371FC: iPadOS 26.5.2 (23F84, SW-PAC)"
+kernel_args = [
+  "debug=0x14e",
+  "kt_fixed_zones=120",
+  "-no_slto_panic",
+  "ml-timeout-lock-panic-scale=40",
+  "timebase-hz=24000000",
+  "sw-pac=canonical",
+  "sw-pac-rewrite=1",
+  "pmgr=2",
+  "native-ufs-root=1",
+  "native-ufs-diagnostics=1",
+  "sheng-data-persist=2",
+  "-no_corpses",
+  "sheng-disable-watchdogd=1",
+  "offline-mobile-graphics-load=1",
+  "offline-legacy-register=1",
+  "offline-legacy-phase=4",
+  "offline-legacy-gop=1",
+  "offline-legacy-unit-scale=2",
+  "offline-legacy-pm=1",
+  "offline-legacy-validate=1",
+  "offline-legacy-transfer=1",
+  "offline-key-events=1",
+  "sheng-aks=1",
+  "offline-hid-input=1",
+  "offline-hid-home=1",
+  "sheng-touch-hid=1",
+  "sheng-vsync=120",
+  "sheng-vsync-fixed=1",
+  "sheng-smp=1",
+  "armcpu-self-ipi=1",
+  "armcpu-spi-ipi=1",
+  "tb371fc-cpufreq=1",
+  "tb371fc-touch=5",
+  "tb371fc-battery=1",
+  "tb371fc-wifi=1",
+  "tb371fc-thermal=2",
+  "tb371fc-gpu=12",
+  "sheng-gpu-addon=1",
+  "sheng-fb-gpu=1",
+  "tb371fc-restart-after=240",
+]
+
+[os_overrides."ipados-26.5.2-23F84".payload.adt]
+chip_id = "8142"
+owned_memory_size = "0x170000000"   # TODO: confirm contiguous window from UEFI memory map (pipa placeholder)
+root_match_volume_uuid = "546DFF4A-4172-4026-9F1B-7FDAD45F3D2E"

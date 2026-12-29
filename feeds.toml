@@ -1,0 +1,18 @@
+# External and local sources for Xiaomi Pad 6 (tb371fc, SM8250).
+# Local SM8250 SoC profile lives in socs/sm8250/ until an upstream shared
+# UniXNU-sm8250-common repository is published.
+
+[[source]]
+name = "sm8250"
+kind = "soc"
+local = "socs/sm8250"
+
+# Adreno740 (linked for NativeAdrenoABI.h only) pulls the SM8550 GPU platform kit in as a
+# catalog dependency. The catalog row points at the repository root, while the kit lives in
+# kits/Sm8550Platform/, so pin the same commit with the subdirectory here.
+[[source]]
+name = "Sm8550Platform"
+kind = "kit"
+git = "https://github.com/UniXNU/UniXNU-sm8550-common.git"
+commit = "507be685956d29a7e0f256f44547b732618c5375"
+path = "kits/Sm8550Platform"

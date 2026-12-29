@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// Lenovo TB371FC (spinel, SM8250-AC) UniXNU Format 2 hardware device tree.
+// Memory range matches board.toml [payload] dram_size = "0x200000000" (0x80000000..0x280000000,
+// the 8 GiB SKU's DRAM window observed in Android /memory). DarwinBoot fills
+// /chosen/darwinboot-memory-excluded with the gaps inside this window (0xb7700000..0xc0000000 and
+// firmware reservations), so the ADT hands XNU one contiguous range.
+
+/dts-v1/;
+/include/ "sm8250.dtsi"
+
+/ {
+	model = "Lenovo TB371FC";
+	compatible = "lenovo,tb371fc", "qcom,sm8250";
+
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x0 0x80000000 0x2 0x00000000>;
+	};
+};

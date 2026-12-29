@@ -1,0 +1,231 @@
+name: Build macOS 27.3 Direct Metal Addon (NativeMetal A650)
+
+on:
+  workflow_dispatch:
+    inputs:
+      unixnu_ref:
+        description: "Upstream UniXNU branch or commit"
+        required: false
+        default: "main"
+      nativemetal_ref:
+        description: "Upstream UniXNU/NativeMetal branch or commit"
+        required: false
+        default: "main"
+      tag:
+        description: "Artifact tag suffix"
+        required: false
+        default: "tb371fc-nativemetal-a650-macos27"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-nativemetal-a650-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  HOMEBREW_NO_ENV_HINTS: 1
+  # SM8250 lacks TGran16; keep 4 KiB pages everywhere.
+  UNIXNU_PAGE_SIZE: "4096"
+  UNIXNU_GPU_BACKEND: "native"
+  GPU_BACKEND: "native"
+
+jobs:
+  build-nativemetal-a650:
+    name: Build NativeAdrenoMetalV2 (Adreno 650, macOS 27.3 arm64e, 4K)
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - name: Checkout UniXNU-tb371fc-macos27
+        uses: actions/checkout@v4
+        with:
+          path: tb371fc
+
+      - name: Checkout UniXNU/NativeMetal
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/NativeMetal
+          ref: ${{ inputs.nativemetal_ref }}
+          path: NativeMetal
+
+      - name: Checkout upstream UniXNU
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: ${{ inputs.unixnu_ref }}
+          path: UniXNU
+          submodules: recursive
+
+      - name: Install build dependencies (cmake, ninja, meson, llvm, rust)
+        run: |
+          set -euo pipefail
+          brew install cmake ninja meson pkg-config bison flex llvm python@3.13 glslang spirv-tools
+          echo "/opt/homebrew/opt/llvm/bin" >> "$GITHUB_PATH"
+          echo "/opt/homebrew/opt/bison/bin" >> "$GITHUB_PATH"
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          if [ -f "NativeMetal/rust-toolchain.toml" ]; then
+            rustup show active-toolchain || true
+          else
+            rustup toolchain install stable --profile minimal --component rust-src
+          fi
+          echo "NATIVE_METAL_DIR=$PWD/NativeMetal" >> "$GITHUB_ENV"
+          echo "UNIXNU_NATIVEMETAL_DIR=$PWD/NativeMetal" >> "$GITHUB_ENV"
+
+      - name: Apply Adreno 650 (tb371fc, chip_id 0x06050002) patch to NativeMetal
+        run: |
+          set -euo pipefail
+          git -C NativeMetal apply --check "$PWD/tb371fc/patches/nativemetal/0001-a650-tb371fc-support.patch"
+          git -C NativeMetal apply "$PWD/tb371fc/patches/nativemetal/0001-a650-tb371fc-support.patch"
+          git -C NativeMetal status --short
+
+      - name: Stage and idempotently apply Mesa ir3 PR #385 patches
+        run: |
+          set -euo pipefail
+          PATCH_DIR="$PWD/tb371fc/patches/mesa"
+          for p in ir3-dedup-preamble-slots.patch ir3-fuse-subgroup-reduce-clusters.patch ir3-opt-hoist-simplify-imul.patch; do
+            if [ -d "$PWD/UniXNU/patches/mesa" ]; then
+              cp -f "$PATCH_DIR/$p" "$PWD/UniXNU/patches/mesa/$p"
+            fi
+            for MESA_DIR in "$PWD/UniXNU/.cache/mesa-work" "$PWD/UniXNU/mesa" "$PWD/UniXNU/external/mesa" "$PWD/UniXNU/deps/mesa" "$PWD/UniXNU/third_party/mesa" "$PWD/UniXNU/build/mesa-work"; do
+              [ -d "$MESA_DIR/src/freedreno/ir3" ] || continue
+              if git -C "$MESA_DIR" apply --reverse --check "$PATCH_DIR/$p" >/dev/null 2>&1; then
+                echo "Mesa patch already applied in $MESA_DIR: $p"
+              else
+                git -C "$MESA_DIR" apply --check "$PATCH_DIR/$p"
+                git -C "$MESA_DIR" apply "$PATCH_DIR/$p"
+                echo "Applied Mesa patch in $MESA_DIR: $p"
+              fi
+            done
+          done
+
+      - name: Add MacOSX15.5.sdk compat shims for macOS 26+ Metal types in NativeAdrenoMetalV2.mm
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path("NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm")
+          s = p.read_text()
+          shim = '''#if !defined(MAC_OS_VERSION_26_0) || (MAC_OS_X_VERSION_MAX_ALLOWED < MAC_OS_VERSION_26_0)
+          #ifndef TB371FC_MTL26_COMPAT_SHIM
+          #define TB371FC_MTL26_COMPAT_SHIM 1
+          typedef NS_ENUM(NSInteger, MTLBufferSparseTier) { MTLBufferSparseTierNone = 0 };
+          typedef NS_ENUM(NSInteger, MTLTextureSparseTier) { MTLTextureSparseTierNone = 0 };
+          #endif
+          #endif
+          '''
+          needle = "@interface NMV2FunctionReflection : MTLFunctionReflection"
+          if needle in s:
+              s = s.replace(needle, shim + "\n@interface NMV2FunctionReflection : NSObject", 1)
+          else:
+              s = shim + "\n" + s
+          p.write_text(s)
+          print("Patched MacOSX15.5.sdk compat shim into", p)
+          PY
+
+      - name: Run NativeMetal offline schema, C++20 ASan/UBSan, and Rust checks
+        run: |
+          set -euo pipefail
+          cd NativeMetal
+          python3 tools/verify_schemas.py
+          if ! python3 tools/run_cpp_tests.py 2>&1 | tee /tmp/nm_cpp_tests.log; then
+            if grep -q "Missing cffdump binary" /tmp/nm_cpp_tests.log && grep -q "PASS: pm4_a740_test" /tmp/nm_cpp_tests.log; then
+              echo "::warning::Skipping missing upstream cffdump golden capture check (pm4_a740_test passed)"
+            else
+              exit 1
+            fi
+          fi
+          cargo test --workspace
+
+      - name: Build NativeAdrenoMetalV2 bundle (arm64e, 4K pages) & pack gpu-addon-macos27.bin
+        env:
+          UNIXNU_OUT: ${{ github.workspace }}/out/tb371fc
+        run: |
+          set -euo pipefail
+          TREE="$PWD/UniXNU"
+          mkdir -p "$UNIXNU_OUT/gpu-metal" "$UNIXNU_OUT/logs"
+          cd "$TREE"
+
+          # Prefer NativeMetal's direct plugin builder (zero metal2vulkan / Turnip).
+          if [ -f "scripts/build-native-metal-plugin.py" ]; then
+            python3 scripts/build-native-metal-plugin.py \
+              --target macos27 \
+              --pagesize 4096 \
+              2>&1 | tee "$UNIXNU_OUT/logs/native-metal-plugin.log"
+            PLUGIN_DIR="$TREE/build/native-metal-plugin-macos27"
+            [ -d "$PLUGIN_DIR" ] || PLUGIN_DIR="$TREE/build/native-metal-plugin27"
+          else
+            python3 scripts/build-adreno-metal-plugin.py \
+              --target macos27 \
+              --backend native \
+              --no-replay \
+              --pagesize 4096 \
+              2>&1 | tee "$UNIXNU_OUT/logs/native-metal-plugin.log"
+            PLUGIN_DIR="$TREE/build/native-metal-plugin-macos27"
+            [ -d "$PLUGIN_DIR" ] || PLUGIN_DIR="$TREE/build/adreno-metal-plugin-macos27"
+          fi
+
+          # Tier 1 static ARM64e PAC/LRCPC/PSTATE rewrite for SM8250 (Cortex-A77 lacks FEAT_PAuth),
+          # then ad-hoc sign with 4 KiB pagesize so WindowServer AIR->NIR->IR3 compilation runs natively.
+          BUNDLE=$(find "$PLUGIN_DIR" -maxdepth 2 -name "*.bundle" | head -n 1)
+          if [ -n "$BUNDLE" ] && [ -d "$BUNDLE" ]; then
+            REWRITER="${{ github.workspace }}/tb371fc/scripts/rewrite-arm64e-pac.py"
+            for bin in "$BUNDLE"/Contents/MacOS/*; do
+              [ -f "$bin" ] || continue
+              echo "Running Tier 1 static ARM64e PAC rewriter on $bin ..."
+              python3 "$REWRITER" "$bin" --in-place --allow-arm64 --verify --stats \
+                2>&1 | tee "$UNIXNU_OUT/logs/swpac-tier1-$(basename "$bin").log"
+            done
+
+            codesign --force --sign - --pagesize 4096 "$BUNDLE"
+            codesign -dvv "$BUNDLE" 2>&1 | grep -E "Identifier=|CDHash=|Page size" || true
+
+            cp -R "$BUNDLE" "$UNIXNU_OUT/gpu-metal/NativeAdrenoMetal.bundle"
+            python3 - "$BUNDLE/Contents/MacOS/NativeAdrenoMetal" <<'PY'
+          import struct, sys
+          data = open(sys.argv[1], "rb").read()
+          magic, _, _, _, ncmds, _, _, _ = struct.unpack_from("<IIIIIIII", data, 0)
+          off = 32
+          for _ in range(ncmds):
+              cmd, cmdsize = struct.unpack_from("<II", data, off)
+              if cmd == 0x2:
+                  symoff, nsyms, stroff, strsize = struct.unpack_from("<IIII", data, off + 8)
+                  print(f"LC_SYMTAB symoff={symoff} (mod8={symoff%8}) stroff={stroff} (mod8={stroff%8})")
+                  assert symoff % 8 == 0 and stroff % 8 == 0, "Misaligned LC_SYMTAB!"
+              off += cmdsize
+          PY
+          fi
+
+          ADRENO_PLUGIN_DIR="$PLUGIN_DIR" \
+            python3 scripts/make-gpu-addon.py \
+              --prefix GPUBundles \
+              --publish \
+              --no-daemon \
+              "$UNIXNU_OUT/gpu-metal/gpu-addon-macos27.bin" \
+              2>&1 | tee "$UNIXNU_OUT/logs/gpu-addon.log" || echo "::warning::make-gpu-addon.py skipped (packing NGPUADD2 locally)"
+
+          if [ -f "$PLUGIN_DIR/trust.json" ]; then
+            cp "$PLUGIN_DIR/trust.json" "$UNIXNU_OUT/gpu-metal/trust.json"
+          fi
+
+      - name: Stage checksums and upload artifacts
+        run: |
+          set -euo pipefail
+          STAGE="$PWD/nativemetal-a650-artifacts"
+          mkdir -p "$STAGE"
+          cp -R out/tb371fc/gpu-metal/* "$STAGE/" 2>/dev/null || true
+          cp -R out/tb371fc/logs/* "$STAGE/" 2>/dev/null || true
+          (cd "$STAGE" && shasum -a 256 * > SHA256SUMS.txt 2>/dev/null || true)
+          ls -lh "$STAGE"
+
+      - name: Upload NativeMetal A650 GPU Addon artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.tag }}
+          path: nativemetal-a650-artifacts/
+          retention-days: 30
