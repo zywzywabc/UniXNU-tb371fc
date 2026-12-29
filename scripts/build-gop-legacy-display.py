@@ -1631,8 +1631,8 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
         # object; FirstPassLegacyDisplayStub is only built without a reference
         # kernel and therefore does not cover this path.
         weak_lines.append(
-            'W volatile unsigned native_touch_seq, native_touch_count, native_touch_hid_reports;\n'
-            'W volatile int native_touch_xs[12], native_touch_ys[12], native_touch_ids[12];\n'
+            'volatile unsigned native_touch_seq, native_touch_count, native_touch_hid_reports;\n'
+            'volatile int native_touch_xs[12], native_touch_ys[12], native_touch_ids[12];\n'
             'F void native_touch_set_sink(void (*cb)(void *), void *ctx) { (void)cb; (void)ctx; }\n'
             'F int tb371fc_touch_on_tlmm_irq(void) { return 0; }\n'
         )
@@ -1692,16 +1692,6 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
         'W void sheng_display_standby_wait_awake(void) {}\n'
         'F int native_legacy_relbufinfo_notify_dispatch(void *d, uint32_t s, uint64_t t1, uint64_t t2) { (void)d; (void)s; (void)t1; (void)t2; return 0; }\n'
     )
-    _ath11k_a=ROOT/'build/tb371fc-ath11k-wifi/libTb371fcAth11kWifi.a'
-    _use_tb371fc_ath11k=bool(_ath11k_a.is_file() and _ath11k_a.stat().st_size>65536)
-    if not _use_tb371fc_ath11k:
-        weak_lines.append(
-            'W uint8_t tb371fc_wifi_fw_amss[1] = {0}; W uint32_t tb371fc_wifi_fw_amss_size = 0;\n'
-            'W uint8_t tb371fc_wifi_fw_m3[1] = {0}; W uint32_t tb371fc_wifi_fw_m3_size = 0;\n'
-            'W uint8_t tb371fc_wifi_fw_board2[1] = {0}; W uint32_t tb371fc_wifi_fw_board2_size = 0;\n'
-            'W uint8_t tb371fc_wifi_fw_board[1] = {0}; W uint32_t tb371fc_wifi_fw_board_size = 0;\n'
-            'W uint8_t tb371fc_wifi_fw_mac[1] = {0}; W uint32_t tb371fc_wifi_fw_mac_size = 0;\n'
-        )
     if not _use_macos27_gpu:
         weak_lines.append(
             'W char native_gpu_rows[31][120];\n'

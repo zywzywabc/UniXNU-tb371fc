@@ -319,6 +319,17 @@ jobs:
           fi
           scripts/package.sh "${args[@]}"
 
+      - name: kernel unresolved-import diagnostics
+        if: always()
+        continue-on-error: true
+        run: |
+          K=$(find UniXNU/out/tb371fc -name 'mach.development.bcm2837.unstripped.noctf' -print -quit)
+          if [ -n "$K" ]; then
+            ls -lh "$K"
+            xcrun nm -u "$K" | sort -u | tee kernel-unresolved-imports.txt
+            echo "unresolved import count: $(wc -l < kernel-unresolved-imports.txt)"
+          fi
+
       - uses: actions/cache/save@v4
         if: always() && steps.refs.outputs.uses_seed == 'true' && steps.data-cache.outputs.cache-hit != 'true' && hashFiles(format('{0}/runtime/data.dbr', steps.refs.outputs.work_dir)) != ''
         with:
