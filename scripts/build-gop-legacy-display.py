@@ -1634,6 +1634,7 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
             'volatile unsigned native_touch_seq, native_touch_count, native_touch_hid_reports;\n'
             'volatile int native_touch_xs[12], native_touch_ys[12], native_touch_ids[12];\n'
             'F void native_touch_set_sink(void (*cb)(void *), void *ctx) { (void)cb; (void)ctx; }\n'
+            'F void native_buttons_set_sink(void (*cb)(void *, uint32_t), void *ctx) { (void)cb; (void)ctx; }\n'
             'F int tb371fc_touch_on_tlmm_irq(void) { return 0; }\n'
         )
     # The stock AW88261 tuning (vendor/firmware/aw882xx_acf.bin of the owner's ROM, never in git); without it Tb371fcAudio.cpp uses a few defaults.
