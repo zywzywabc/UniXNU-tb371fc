@@ -1624,6 +1624,18 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
             'W volatile int native_buttons_error = 0;\n'
             'W volatile uint32_t native_buttons_mask = 0;\n'
         )
+        # These touch symbols normally come from Tb371fcTouchPublish/TouchProbe.
+        # The first-pass CI build has no proprietary Novatek firmware, so its
+        # display archive still references them while the optional touch driver
+        # is absent.  Keep the weak defaults in the always-linked defaults
+        # object; FirstPassLegacyDisplayStub is only built without a reference
+        # kernel and therefore does not cover this path.
+        weak_lines.append(
+            'W volatile unsigned native_touch_seq, native_touch_count, native_touch_hid_reports;\n'
+            'W volatile int native_touch_xs[12], native_touch_ys[12], native_touch_ids[12];\n'
+            'W void native_touch_set_sink(void (*cb)(void *), void *ctx) { (void)cb; (void)ctx; }\n'
+            'W int tb371fc_touch_on_tlmm_irq(void) { return 0; }\n'
+        )
     # The stock AW88261 tuning (vendor/firmware/aw882xx_acf.bin of the owner's ROM, never in git); without it Tb371fcAudio.cpp uses a few defaults.
     _acf=Path(os.environ.get('TB371FC_AUDIO_ACF') or ROOT/'.cache/firmware/audio/aw882xx_acf.bin')
     _acf_blob=_acf.read_bytes() if _acf.is_file() else b''
@@ -1713,6 +1725,28 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
             'W char native_gpu_rows[31][120];\n'
             'W volatile unsigned native_gpu_changes = 0;\n'
             'W volatile unsigned native_gpu_step = 0;\n'
+            'W _Bool tb371fc_adreno_fences(unsigned *submitted, unsigned *retired) { (void)submitted; (void)retired; return 0; }\n'
+            'W int tb371fc_gpu_spare_acquire(void) { return -1; }\n'
+            'W void tb371fc_gpu_spare_release(int slot) { (void)slot; }\n'
+            'W int tb371fc_gpu_submit_ibs(const unsigned long long *addrs, const unsigned *dwords, unsigned count, unsigned *fence) { (void)addrs; (void)dwords; (void)count; (void)fence; return -19; }\n'
+            'W int tb371fc_gpu_wait_fence(unsigned fence, unsigned long long timeout) { (void)fence; (void)timeout; return -19; }\n'
+        )
+    if _use_macos27_display:
+        # NativeLegacyDisplay keeps weak imports for the optional DPU plane,
+        # backlight and UBWC helpers.  Mach-O static kernel links require every
+        # weak import to resolve even when the board driver is not selected.
+        weak_lines.append(
+            'W unsigned long long native_legacy_surface_plane_offset(void *surface, unsigned plane) { (void)surface; (void)plane; return 0; }\n'
+            'W unsigned long long native_legacy_surface_plane_stride(void *surface, unsigned plane) { (void)surface; (void)plane; return 0; }\n'
+            'W unsigned long long native_legacy_surface_plane_width(void *surface, unsigned plane) { (void)surface; (void)plane; return 0; }\n'
+            'W unsigned long long native_legacy_surface_plane_height(void *surface, unsigned plane) { (void)surface; (void)plane; return 0; }\n'
+            'W unsigned long long native_legacy_surface_plane_element(void *surface, unsigned plane) { (void)surface; (void)plane; return 0; }\n'
+            'W unsigned long long native_legacy_surface_plane_size(void *surface, unsigned plane) { (void)surface; (void)plane; return 0; }\n'
+            'W void *native_legacy_surface_copy_value(void *surface, const char *key, unsigned *value) { (void)surface; (void)key; (void)value; return 0; }\n'
+            'W _Bool native_dpu_query_ubwc_surface(unsigned long long anchor, unsigned *total, unsigned *offset, unsigned *pitch, unsigned *flag) { (void)anchor; (void)total; (void)offset; (void)pitch; (void)flag; return 0; }\n'
+            'W int qcom_dsi_backlight_set_level(int level) { (void)level; return -1; }\n'
+            'W int qcom_dsi_backlight_set_nits(int nits) { (void)nits; return -1; }\n'
+            'W int sheng_backlight_set_level(int level) { (void)level; return -1; }\n'
         )
     if not _use_macos27_mdss:
         weak_lines.append(
