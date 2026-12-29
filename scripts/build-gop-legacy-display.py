@@ -1521,7 +1521,7 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
         '// SPDX-License-Identifier: BSD-2-Clause-Patent\n',
         '#include <stddef.h>\n',
         '#include <stdint.h>\n',
-        '#define W __attribute__((weak))\n',
+        '#define W __attribute__((weak, visibility("hidden")))\n',
         '#define F\n',
     ]
     _bt_rampatch_p=next((p for p in (ROOT/'.cache/firmware/bt/htbtfw20.tlv',Path('/opt/unixnu-tb371fc/.cache/firmware/bt/htbtfw20.tlv')) if p.is_file()),None)

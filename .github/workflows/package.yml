@@ -328,6 +328,7 @@ jobs:
             ls -lh "$K"
             xcrun nm -u "$K" | sort -u | tee kernel-unresolved-imports.txt
             echo "unresolved import count: $(wc -l < kernel-unresolved-imports.txt)"
+            python3 device/scripts/dump-kernel-chained-imports.py "$K" | tee kernel-chained-imports.txt
           fi
 
       - uses: actions/cache/save@v4
