@@ -84,10 +84,14 @@ diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
 index 0554aa8..76147d8 100644
 --- a/osfmk/arm64/sleh.c
 +++ b/osfmk/arm64/sleh.c
-@@ -142,7 +142,11 @@ _Static_assert(ARM64_KDBG_CODE_GUEST <= UINT16_MAX, "arm64 KDBG trace codes out
+@@ -142,7 +142,15 @@ _Static_assert(ARM64_KDBG_CODE_GUEST <= UINT16_MAX, "arm64 KDBG trace codes out
  
  void panic_with_thread_kernel_state(const char *msg, arm_saved_state_t *ss) __abortlike;
  
++extern int proc_pid(proc_t);
++#if !HAS_SET_SAVED_STATE_PC
++#define set_saved_state_pc(state, pc) set_user_saved_state_pc((state), (pc))
++#endif
 +#if defined(HAS_SW_PAC) && HAS_SW_PAC
 +int sleh_synchronous_sp1(arm_context_t *, uint64_t, vm_offset_t);
 +#else
@@ -96,7 +100,7 @@ index 0554aa8..76147d8 100644
  void sleh_synchronous(arm_context_t *, uint64_t, vm_offset_t, bool);
  
  
-@@ -665,12 +669,101 @@ panic_with_thread_kernel_state(const char *msg, arm_saved_state_t *ss)
+@@ -665,12 +673,101 @@ panic_with_thread_kernel_state(const char *msg, arm_saved_state_t *ss)
  	    state->pc, state->cpsr, state->esr, state->far);
  }
  
@@ -198,7 +202,7 @@ index 0554aa8..76147d8 100644
  	switch (class) {
  	case ESR_EC_UNCATEGORIZED:
  	{
-@@ -804,6 +898,14 @@ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused
+@@ -804,6 +902,14 @@ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused
  #endif
  	bool is_user = PSR64_IS_USER(get_saved_state_cpsr(state));
  
