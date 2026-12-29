@@ -1844,7 +1844,28 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
             '    tb371fc_backlight_probe(); tb371fc_bt_probe(); tb371fc_audio_probe();\n'
             '    tb371fc_wcd9380_probe(); tb371fc_sensors_probe(); tb371fc_sleep_probe();\n'
             '}\n'
-            '}\n'
+            + ('' if _use_macos27_touch else
+               'volatile unsigned int native_touch_seq, native_touch_count, native_touch_hid_reports;\n'
+               'volatile int native_touch_xs[12], native_touch_ys[12], native_touch_ids[12];\n'
+               'void native_touch_set_sink(void (*)(void *), void *) {}\n'
+               'int tb371fc_touch_on_tlmm_irq(void) { return 0; }\n')
+            + 'unsigned long long native_legacy_surface_plane_offset(void *, unsigned int) { return 0; }\n'
+            'unsigned long long native_legacy_surface_plane_stride(void *, unsigned int) { return 0; }\n'
+            'unsigned long long native_legacy_surface_plane_width(void *, unsigned int) { return 0; }\n'
+            'unsigned long long native_legacy_surface_plane_height(void *, unsigned int) { return 0; }\n'
+            'unsigned long long native_legacy_surface_plane_element(void *, unsigned int) { return 0; }\n'
+            'unsigned long long native_legacy_surface_plane_size(void *, unsigned int) { return 0; }\n'
+            'void *native_legacy_surface_copy_value(void *, const char *, unsigned int *) { return 0; }\n'
+            'int qcom_dsi_backlight_set_level(int) { return -1; }\n'
+            'int qcom_dsi_backlight_set_nits(int) { return -1; }\n'
+            'int sheng_backlight_set_level(int) { return -1; }\n'
+            + ('' if _use_macos27_gpu else
+               'int tb371fc_adreno_fences(unsigned int *, unsigned int *) { return 0; }\n'
+               'int tb371fc_gpu_spare_acquire(void) { return -1; }\n'
+               'void tb371fc_gpu_spare_release(int) {}\n'
+               'int tb371fc_gpu_submit_ibs(const unsigned long long *, const unsigned int *, unsigned int, unsigned int *) { return -1; }\n'
+               'int tb371fc_gpu_wait_fence(unsigned int, unsigned long long) { return -1; }\n')
+            + '}\n'
         )
         stub_o=fp_dir/'FirstPassLegacyDisplayStub.o';_cxx(stub_cpp,stub_o);objs.append(stub_o)
     archive=OUT/'libNativeLegacyDisplay.late.a';archive.unlink(missing_ok=True)
