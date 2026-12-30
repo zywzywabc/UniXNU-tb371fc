@@ -322,7 +322,7 @@ SoftwareAES = "build-gop-legacy-display.py"
 Adreno740 = "build-gop-legacy-display.py"
 
 [os_overrides."macos-27.3-26C5035r".payload]
-timeout = 1
+timeout = 10
 size_mib = 224
 panic_screen = false
 title = "Lenovo TB371FC: macOS 27.3 (26C5035r)"
@@ -375,7 +375,6 @@ kernel_args = [
   "vsync-fixed=1",
   "tb371fc-backlight=4",
   "ca-triple-buffer=1",
-  "ca-free-wakeup=1",
   "lite=2",
   "smp=1",
   "armcpu-self-ipi=1",

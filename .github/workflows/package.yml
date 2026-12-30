@@ -155,6 +155,11 @@ jobs:
           mkdir -p uefi-tb371fc/Resources/Configs
           cp -a uefi-tb371fc-board/Resources/Configs/tb371fc.toml uefi-tb371fc/Resources/Configs/
 
+      - name: diagnostic prints around ExitBootServices
+        if: inputs.os == 'macos'
+        run: |
+          python3 device/scripts/patch-darwinboot-diag.py UniXNU/drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c
+
       - name: select Xcode
         run: |
           XCODE_DEV=""
@@ -368,6 +373,25 @@ jobs:
             args+=(--init-data)
           fi
           scripts/package.sh "${args[@]}"
+
+      - name: visible kernel-entry probe and boot image repack
+        if: inputs.os == 'macos'
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: ${{ steps.seed-key.outputs.seed }}
+          UNIXNU_DTB: ${{ github.workspace }}/device/dts/tb371fc_stock.dtb
+          WORK_DIR: ${{ steps.refs.outputs.work_dir }}
+        run: |
+          set -euo pipefail
+          cd device
+          export MTOOLS_SKIP_CHECK=1
+          export UNIXNU_PAGE_SIZE=4096
+          export UNIXNU_GPU_BACKEND=native
+          KERNEL="$RUNNER_TEMP/tb371fc-kernel.macho"
+          mcopy -i "../$WORK_DIR/payload/payload.img" "::/EFI/UniXNU/Payloads/kernel.macho" "$KERNEL"
+          python3 scripts/patch-tb371fc-entry-blue.py "$KERNEL"
+          mcopy -o -i "../$WORK_DIR/payload/payload.img" "$KERNEL" "::/EFI/UniXNU/Payloads/kernel.macho"
+          python3 ../UniXNU/unixnu bootimg -D "$PWD" --os macos-27 --uefi ../uefi-tb371fc \
+            --ramdisk "../$WORK_DIR/payload/payload.img" --output "../$WORK_DIR/boot/boot.img"
 
       - name: driver build logs (real vs stub)
         if: always()
