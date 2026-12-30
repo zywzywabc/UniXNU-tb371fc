@@ -219,6 +219,50 @@ jobs:
           done
           [ "$ok" = 1 ]
 
+      - name: stage proprietary firmware
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          FW_DIR="device/.cache/firmware"
+          mkdir -p "$FW_DIR"
+          ASSET_ID=968523171
+          ZIP="$RUNNER_TEMP/tb371fc-firmware.zip"
+          # Private release asset of this repository (GPU GMU/SQE/zap, Novatek BOE+TM touch,
+          # QCA6390 BT/Wi-Fi firmware, TFA9894 tuning containers, and the signed DSP images).
+          curl -fsSL \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/octet-stream" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/assets/${ASSET_ID}" \
+            -o "$ZIP"
+          echo "dcb5087358bb28c18b07264923e982aad724ba2ea3a2bbfed34aafb11050b0cb  $ZIP" | shasum -a 256 -c -
+          unzip -o -q "$ZIP" -d "$FW_DIR"
+          # Backward-compatible aliases for the build scripts' legacy lookup names.
+          T="$FW_DIR/touch"
+          [ -f "$T/novatek_ts_tm_fw_6.bin" ] && cp -f "$T/novatek_ts_tm_fw_6.bin" "$T/novatek_nt36532_m82_fw_tm.bin"
+          echo "staged firmware files:"; find "$FW_DIR" -type f | sort
+
+      - name: wifi driver deps (best effort)
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          DEST="unixnu-deps/Ath12kWifi"
+          rm -rf "$DEST"
+          if git ls-remote "https://github.com/UniXNU/Ath12kWifi.git" HEAD >/dev/null 2>&1; then
+            git clone --depth 1 "https://github.com/UniXNU/Ath12kWifi.git" "$DEST" || exit 0
+          else
+            echo "Ath12kWifi upstream not reachable; ath11k keeps its first-pass stub"
+            exit 0
+          fi
+          if [ -f "$DEST/tools/fetch-sources.py" ]; then
+            ( cd "$DEST" && python3 tools/fetch-sources.py ) || echo "fetch-sources failed; ath11k keeps its stub"
+          fi
+          if [ -d "$DEST/deps/linux/drivers/net/wireless/ath/ath11k" ]; then
+            echo "ath11k Linux sources staged"
+          else
+            echo "no ath11k Linux sources; ath11k keeps its stub"
+          fi
+
       - name: platform seed
         id: seed-key
         env:
@@ -301,6 +345,7 @@ jobs:
           PAGE_SIZE: ${{ steps.refs.outputs.effective_page }}
           GPU_BACKEND: ${{ inputs.gpu_backend }}
           USES_SEED: ${{ steps.refs.outputs.uses_seed }}
+          UNIXNU_ATH12K_DIR: ${{ github.workspace }}/unixnu-deps/Ath12kWifi
         run: |
           if [ -z "$UNIXNU_LAB_PASSWORD" ]; then
             export UNIXNU_LAB_PASSWORD="password"

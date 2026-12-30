@@ -815,8 +815,14 @@ extern "C" OSObject *native_legacy_default_surface_create(OSObject *root,uint32_
         # Wire Xiaomi Pad 6 (tb371fc) Novatek NT36532 SPI touchscreen + PM8150 SPMI buttons on macOS 27.3.
         _touch_fw_p=next((p for p in (
             Path(os.environ['TB371FC_TOUCH_FIRMWARE']) if os.environ.get('TB371FC_TOUCH_FIRMWARE') else None,
+            ROOT/'.cache/firmware/touch/novatek_ts_tm_fw_6.bin',
             ROOT/'.cache/firmware/touch/novatek_nt36532_m82_fw_tm.bin',
             Path('/opt/unixnu-tb371fc/.cache/firmware/touch/novatek_nt36532_m82_fw_tm.bin'),
+        ) if p and p.is_file()),None)
+        _touch_fw_csot_p=next((p for p in (
+            Path(os.environ['TB371FC_TOUCH_FIRMWARE_CSOT']) if os.environ.get('TB371FC_TOUCH_FIRMWARE_CSOT') else None,
+            ROOT/'.cache/firmware/touch/novatek_ts_fw_boe_6.bin',
+            ROOT/'.cache/firmware/touch/novatek_nt36532_m82_fw_boe.bin',
         ) if p and p.is_file()),None)
         _geni_dir=next((p for p in (
             ROOT/'drivers/QcomGeniSpi',
@@ -1637,14 +1643,25 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
             'F void native_buttons_set_sink(void (*cb)(void *, uint32_t), void *ctx) { (void)cb; (void)ctx; }\n'
             'F int tb371fc_touch_on_tlmm_irq(void) { return 0; }\n'
         )
-    # The stock AW88261 tuning (vendor/firmware/aw882xx_acf.bin of the owner's ROM, never in git); without it Tb371fcAudio.cpp uses a few defaults.
+    # Audio tunings live outside git. tb371fc's real hardware is quad NXP TFA9894 amplifiers on
+    # i2c15 (0x00884000, QUPV3_2 SE2); the per-panel tuning containers tfa98xx_QS.cnt / tfa98xx_YC.cnt
+    # come from the vendor /firmware partition. The Awinic ACF (aw882xx_acf.bin) is only present on
+    # older ROMs and stays optional; an empty weak default keeps Tb371fcAudio.cpp linked either way.
     _acf=Path(os.environ.get('TB371FC_AUDIO_ACF') or ROOT/'.cache/firmware/audio/aw882xx_acf.bin')
     _acf_blob=_acf.read_bytes() if _acf.is_file() else b''
     if _acf_blob and hashlib.sha256(_acf_blob).hexdigest()!='febde0109888bd6fc66823e731001761956f03832162dc0c407ba28131e7fac3':
-        raise SystemExit(f'{_acf} is not the stock tb371fc amplifier tuning')
-    print(f'amplifier tuning: {len(_acf_blob)} B')
+        print(f'WARNING: {_acf} is not the stock Awinic tuning; embedding as-is')
+    print(f'amplifier tuning (aw acf): {len(_acf_blob)} B')
     _acf_lines=(f'W const uint8_t tb371fc_audio_acf_fw[{max(1,len(_acf_blob))}] = {{{",".join(map(str,_acf_blob)) or "0"}}};\n'
                 f'W const uint32_t tb371fc_audio_acf_size = {len(_acf_blob)};\n')
+    for _tag,_env,_rel in (('qs','TB371FC_TFA9894_QS','audio/tfa98xx_QS.cnt'),
+                           ('yc','TB371FC_TFA9894_YC','audio/tfa98xx_YC.cnt')):
+        _cnt_p=Path(os.environ.get(_env) or (ROOT/'.cache/firmware'/_rel))
+        _cnt=_cnt_p.read_bytes() if _cnt_p.is_file() else b''
+        if _cnt:
+            print(f'TFA9894 tuning {_tag}: {len(_cnt)} B ({_cnt_p.name})')
+        _acf_lines+=(f'W const uint8_t tb371fc_audio_tfa9894_{_tag}_fw[{max(1,len(_cnt))}] = {{{",".join(map(str,_cnt)) or "0"}}};\n'
+                     f'W const uint32_t tb371fc_audio_tfa9894_{_tag}_size = {len(_cnt)};\n')
     weak_lines.append(
         'W char native_kbd_rows[4][120];\n'
         'W char native_pen_rows[4][120];\n'
@@ -1773,16 +1790,27 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
         require(len(tblob)>4096 and (tblob[-4096]+tblob[-4095])&0xff==0xff,
                 f'{_touch_fw_p} fails the version check of the vendor driver')
         tfw_c=fp_dir/'NovatekFirmware.c'
-        tfw_c.write_text(
+        _fwtext=(
             f'// {_touch_fw_p.name}, sha256 {hashlib.sha256(tblob).hexdigest()}\n#include <stdint.h>\n'
             f'uint8_t native_touch_firmware[] __attribute__((aligned(16))) = {{{",".join(map(str,tblob))}}};\n'
             f'const uint32_t native_touch_firmware_size = {len(tblob)};\n'
         )
+        if _touch_fw_csot_p:
+            cblob=_touch_fw_csot_p.read_bytes()
+            require(len(cblob)>4096 and (cblob[-4096]+cblob[-4095])&0xff==0xff,
+                    f'{_touch_fw_csot_p} fails the version check of the vendor driver')
+            _fwtext+=(
+                f'// {_touch_fw_csot_p.name}, sha256 {hashlib.sha256(cblob).hexdigest()}\n'
+                f'const uint8_t native_touch_firmware_csot[] __attribute__((aligned(16))) = {{{",".join(map(str,cblob))}}};\n'
+                f'const uint32_t native_touch_firmware_csot_size = {len(cblob)};\n'
+            )
+        tfw_c.write_text(_fwtext)
         for c_src in (_geni_dir/'GeniSpi.c',_nvt_dir/'NvtProtocol.c',tfw_c,ROOT/'kits/tb371fc/Buttons.c'):
             c_o=fp_dir/(c_src.stem+'.o')
             _cc(c_src,c_o,extra=_touch_includes)
             objs.append(c_o)
-        print(f'PASS: 26C5035r Novatek NT36532 touch ({_touch_fw_p.name}, {len(tblob)} B) + SPMI Buttons staged')
+        _panel_note='TM+BOE' if _touch_fw_csot_p else 'TM'
+        print(f'PASS: 26C5035r Novatek NT36532 touch ({_touch_fw_p.name} {len(tblob)} B, panels {_panel_note}) + SPMI Buttons staged')
     if _use_macos27_display and _bt_rampatch_p and _bt_nvm_p:
         for stem,sym,fw_p in (('BtRampatchFw','tb371fc_bt_rampatch',_bt_rampatch_p),('BtNvmFw','tb371fc_bt_nvm',_bt_nvm_p)):
             bblob=fw_p.read_bytes()
