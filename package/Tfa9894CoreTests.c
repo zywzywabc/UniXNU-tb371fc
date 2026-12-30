@@ -11,7 +11,8 @@ int main(void) {
     assert(tfa9894_rev_supported(0x1a94u) == 1);
     assert(tfa9894_rev_supported(0x2a94u) == 1);
     assert(tfa9894_rev_supported(0x3a94u) == 1);
-    assert(tfa9894_rev_supported(0x7294u) == 0);   /* low byte != 0x94 */
+    assert(tfa9894_rev_supported(0x7240u) == 0);   /* low byte 0x40 != 0x94 */
+    assert(tfa9894_rev_supported(0x7293u) == 0);   /* low byte 0x93 != 0x94 */
     assert(tfa9894_rev_supported(0x0000u) == 0);
 
     /* Optimal-settings plans, verbatim from tfa9894_specific(). */
