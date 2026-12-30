@@ -560,10 +560,10 @@ bool registerWifiControlSocket() {
 }
 
 // ---- ath11k/mac80211 -> Tb371fcEthernet (en0) RX & link events ----
-void wifiEvScanDone(void) {
+void wifiEvScanDone(int success) {
     int n = (&nw_wifi_bss_count) ? nw_wifi_bss_count() : 0;
     static unsigned said;
-    if (said++ < 32) IOLog("Tb371fcWifiPcie: scan complete (%d BSS seen)\n", n);
+    if (said++ < 32) IOLog("Tb371fcWifiPcie: scan done success=%d (%d BSS seen)\n", success, n);
     if (&tb371fc_airport_scan_done) tb371fc_airport_scan_done();
 }
 
@@ -636,6 +636,7 @@ const nw_wifi_events kWifiEvents = {
     wifiEvRxPacket,
     wifiEvLinkUpdate,
     nullptr,  // rx_packet_ex: optional, no HW-checksum RX hook
+    nullptr,  // scan_cache_updated: optional, no held-BSS cache refresh hook
 };
 
 int txMbufRead(void *context, size_t offset, void *destination, size_t length) {
