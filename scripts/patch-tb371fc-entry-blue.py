@@ -4,7 +4,10 @@
 scripts/patch-xnu-entry-probe.py cannot be used here: it needs llvm-nm symbols
 and the macOS 27 payload kernel is stripped.  This script finds the two entry
 instruction sequences directly and can install a timed PSCI reset probe at a
-symbol address taken from the same build's unstripped kernel:
+symbol address taken from the same build's unstripped kernel.  Those symbols
+describe the native kernel before the payload relocation, so their addresses
+are translated by the delta measured from `_start_first_cpu` to the final
+entry code found in the stripped kernel:
 
   stage 1, kernel entry (MMU off)      blue 24x24 square, slot 1
   stage 2, just before SCTLR_EL1.M=1   magenta 24x24 square, slot 2
@@ -168,14 +171,24 @@ def main():
 
     if args.symbols:
         symbols = load_symbols(args.symbols)
+        native_start = symbols.get("_start_first_cpu")
+        if native_start is None:
+            raise SystemExit("_start_first_cpu is missing from the unstripped symbol table")
+        symbol_delta = (start_first_cpu - native_start) & 0xFFFFFFFFFFFFFFFF
+        print(f"native symbol delta: {native_start:#x} -> {start_first_cpu:#x} ({symbol_delta:#x})")
         chosen = None
         for name in (args.reset_symbol, "_machine_startup", "_kernel_bootstrap", "_arm_init"):
-            target = symbols.get(name)
-            if target is None:
+            native_target = symbols.get(name)
+            if native_target is None:
                 print(f"reset symbol {name}: not in symbols")
                 continue
+            target = (native_target + symbol_delta) & 0xFFFFFFFFFFFFFFFF
             try:
                 target_offset, target_segment = file_offset(target)
+                if target_segment != "__TEXT_EXEC":
+                    raise SystemExit(
+                        f"translated address {target:#x} is in {target_segment}, expected __TEXT_EXEC"
+                    )
                 check = branch(target, cave3)
             except SystemExit as error:
                 print(f"reset symbol {name}: unusable ({error})")
