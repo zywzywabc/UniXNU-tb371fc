@@ -29,6 +29,8 @@
 
 // ===== TB371FC audio: quad NXP TFA9894 on i2c15 (i2c@884000, QUPV3_2 SE2), shared primary TDM =====
 #define AUD_QUP2_WRAPPER_BASE   0x008c0000ULL   // geniqup@8c0000 (qupv3_id_2)
+#include <stddef.h>
+#include <stdint.h>
 #define AUD_QUP2_WRAPPER_SIZE   0x6000ULL
 #define AUD_QUP2_SMMU_SID       0x63u
 
