@@ -48,6 +48,10 @@ on:
         description: "Required SHA-256 when data_seed_url is supplied"
         type: string
         default: ""
+      reset_symbol:
+        description: "Kernel symbol carrying the timed bring-up reset probe"
+        type: string
+        default: "_arm_vm_init"
 
 permissions:
   contents: read
@@ -380,6 +384,7 @@ jobs:
           UNIXNU_UNIQUE_CHIP_ID: ${{ steps.seed-key.outputs.seed }}
           UNIXNU_DTB: ${{ github.workspace }}/device/dts/tb371fc_stock.dtb
           WORK_DIR: ${{ steps.refs.outputs.work_dir }}
+          RESET_SYMBOL: ${{ inputs.reset_symbol }}
         run: |
           set -euo pipefail
           cd device
@@ -395,7 +400,7 @@ jobs:
           grep -E ' (_arm_init|_arm_vm_init|_machine_startup|_kernel_bootstrap|_kernel_startup_bootstrap)$' "$SYMBOLS" || true
           mcopy -i "../$WORK_DIR/payload/payload.img" "::/EFI/UniXNU/Payloads/kernel.macho" "$KERNEL"
           python3 scripts/patch-tb371fc-entry-blue.py "$KERNEL" --symbols "$SYMBOLS" \
-            --reset-symbol _arm_vm_init --reset-delay 8
+            --reset-symbol "$RESET_SYMBOL" --reset-delay 8
           mcopy -o -i "../$WORK_DIR/payload/payload.img" "$KERNEL" "::/EFI/UniXNU/Payloads/kernel.macho"
           python3 ../UniXNU/unixnu bootimg -D "$PWD" --os macos-27 --uefi ../uefi-tb371fc \
             --ramdisk "../$WORK_DIR/payload/payload.img" --output "../$WORK_DIR/boot/boot.img"
