@@ -47,6 +47,7 @@ package/*Tests
 *.dylib
 *.efi
 *.dtb
+!dts/tb371fc_stock.dtb
 *.dtbo
 *.bc
 *.spv

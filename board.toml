@@ -134,6 +134,11 @@ ENABLE_SECUREBOOT = 0
 
 [bootimg]
 # Compiled by the payload step from board.toml [device_tree] (ctx.tree = <out>/tree).
+# NOTE: hardware.dtb is the small UniXNU ADT description and is NOT a bootloader
+# device tree. The ABL hands the boot image DTB to BootShim/UEFI in x0, so the
+# image must carry the stock TB371FC tree instead (dts/tb371fc_stock.dtb, the
+# 1609107-byte blob from boot_16.0.474.img). CI passes it through UNIXNU_DTB;
+# pass --dtb dts/tb371fc_stock.dtb (or set UNIXNU_DTB) for local builds.
 dtb = "../device-tree/hardware.dtb"
 
 [bootimg.image]

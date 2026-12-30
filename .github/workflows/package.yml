@@ -346,6 +346,11 @@ jobs:
           GPU_BACKEND: ${{ inputs.gpu_backend }}
           USES_SEED: ${{ steps.refs.outputs.uses_seed }}
           UNIXNU_ATH12K_DIR: ${{ github.workspace }}/unixnu-deps/Ath12kWifi
+          # The boot image must carry the stock TB371FC device tree (4 concatenated
+          # FDTs, 1609107 bytes, taken from boot_16.0.474.img), not the tiny
+          # UniXNU hardware.dtb: ABL hands this tree to BootShim/UEFI in x0 and
+          # the firmware describes memory/display/keys from it.
+          UNIXNU_DTB: ${{ github.workspace }}/device/dts/tb371fc_stock.dtb
         run: |
           if [ -z "$UNIXNU_LAB_PASSWORD" ]; then
             export UNIXNU_LAB_PASSWORD="password"
