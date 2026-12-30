@@ -364,6 +364,28 @@ jobs:
           fi
           scripts/package.sh "${args[@]}"
 
+      - name: driver build logs (real vs stub)
+        if: always()
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          for name in archive-11-build-tb371fc-ath11k archive-12-build-gop-legacy-display; do
+            f=$(find UniXNU/out/tb371fc -name "$name.log" -print -quit 2>/dev/null || true)
+            echo "===== $name ($f) ====="
+            [ -n "$f" ] && tail -n 200 "$f" || echo "(log not found)"
+          done
+
+      - name: upload build logs
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-${{ inputs.os }}-${{ inputs.page_size }}
+          retention-days: 3
+          if-no-files-found: warn
+          path: |
+            UniXNU/out/tb371fc/**/logs/*.log
+
       - name: kernel unresolved-import diagnostics
         if: always()
         continue-on-error: true
