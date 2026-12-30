@@ -136,6 +136,14 @@ ENABLE_SECUREBOOT = 0
 # Compiled by the payload step from board.toml [device_tree] (ctx.tree = <out>/tree).
 dtb = "../device-tree/hardware.dtb"
 
+[bootimg.image]
+# boot_a/boot_b are 96 MiB each; the raw payload FAT is 224 MiB. Store it as
+# 1 MiB Tiano-compressed chunks (UNXNFAT1) decoded by UniXNURamDiskDxe via the
+# EFI decompress protocol, so the image can be flashed to boot_b and started
+# by the bootloader (which leaves the display lit, unlike kexec from the
+# diagnostic shell where msm turns the panel off).
+ramdisk_compression = "uefi-chunks"
+
 [payload]
 volume = "TB371FCESP"
 size_mib = 192
