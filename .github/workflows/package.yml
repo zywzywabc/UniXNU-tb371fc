@@ -52,6 +52,14 @@ on:
         description: "Kernel symbol carrying the timed bring-up reset probe"
         type: string
         default: "_arm_vm_init"
+      reset_offset:
+        description: "Byte offset added to reset_symbol (decimal or 0x-hex)"
+        type: string
+        default: "0"
+      reset_va:
+        description: "Optional final-payload VA for the reset probe; overrides reset_symbol"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -385,6 +393,8 @@ jobs:
           UNIXNU_DTB: ${{ github.workspace }}/device/dts/tb371fc_stock.dtb
           WORK_DIR: ${{ steps.refs.outputs.work_dir }}
           RESET_SYMBOL: ${{ inputs.reset_symbol }}
+          RESET_OFFSET: ${{ inputs.reset_offset }}
+          RESET_VA: ${{ inputs.reset_va }}
         run: |
           set -euo pipefail
           cd device
@@ -399,8 +409,11 @@ jobs:
           cp "$SYMBOLS" "../$WORK_DIR/boot/tb371fc.symbols.txt"
           grep -E ' (_arm_init|_arm_vm_init|_machine_startup|_kernel_bootstrap|_kernel_startup_bootstrap)$' "$SYMBOLS" || true
           mcopy -i "../$WORK_DIR/payload/payload.img" "::/EFI/UniXNU/Payloads/kernel.macho" "$KERNEL"
-          python3 scripts/patch-tb371fc-entry-blue.py "$KERNEL" --symbols "$SYMBOLS" \
-            --reset-symbol "$RESET_SYMBOL" --reset-delay 8
+          probe_args=(--reset-symbol "$RESET_SYMBOL" --reset-offset "$RESET_OFFSET" --reset-delay 8)
+          if [ -n "$RESET_VA" ]; then
+            probe_args+=(--reset-va "$RESET_VA")
+          fi
+          python3 scripts/patch-tb371fc-entry-blue.py "$KERNEL" --symbols "$SYMBOLS" "${probe_args[@]}"
           mcopy -o -i "../$WORK_DIR/payload/payload.img" "$KERNEL" "::/EFI/UniXNU/Payloads/kernel.macho"
           python3 ../UniXNU/unixnu bootimg -D "$PWD" --os macos-27 --uefi ../uefi-tb371fc \
             --ramdisk "../$WORK_DIR/payload/payload.img" --output "../$WORK_DIR/boot/boot.img"

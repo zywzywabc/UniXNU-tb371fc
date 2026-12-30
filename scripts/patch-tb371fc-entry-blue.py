@@ -91,6 +91,10 @@ def main():
     parser.add_argument("kernel")
     parser.add_argument("--symbols", help="nm -n output from the unstripped kernel of this build")
     parser.add_argument("--reset-symbol", default="_arm_vm_init")
+    parser.add_argument("--reset-offset", type=lambda value: int(value, 0), default=0,
+                        help="byte offset added to --reset-symbol (default: 0)")
+    parser.add_argument("--reset-va", type=lambda value: int(value, 0),
+                        help="final payload virtual address; overrides --reset-symbol/--reset-offset")
     parser.add_argument("--reset-delay", type=int, default=8)
     args = parser.parse_args()
     if not 1 <= args.reset_delay <= 3600:
@@ -169,7 +173,27 @@ def main():
         write_word(cave2 + 4 * index, value)
     write_word(cave2 + 4 * (len(STAGE2_WORDS) - 1), branch(cave2 + 4 * (len(STAGE2_WORDS) - 1), mmu_enable + 4))
 
-    if args.symbols:
+    if args.reset_va is not None:
+        target = args.reset_va
+        if target % 4:
+            raise SystemExit(f"reset address {target:#x} is not 4-byte aligned")
+        try:
+            _, target_segment = file_offset(target)
+            if target_segment != "__TEXT_EXEC":
+                raise SystemExit(
+                    f"reset address {target:#x} is in {target_segment}, expected __TEXT_EXEC"
+                )
+            branch(target, cave3)
+        except SystemExit as error:
+            print(f"reset address {target:#x}: unusable ({error})")
+        else:
+            words = reset_words(args.reset_delay)
+            require_zero(cave3, len(words), "reset")
+            write_word(target, branch(target, cave3))
+            for index, value in enumerate(words):
+                write_word(cave3 + 4 * index, value)
+            print(f"reset probe: {target:#x} ({target_segment}) -> {cave3:#x}, {args.reset_delay}s")
+    elif args.symbols:
         symbols = load_symbols(args.symbols)
         native_start = symbols.get("_start_first_cpu")
         if native_start is None:
@@ -182,7 +206,7 @@ def main():
             if native_target is None:
                 print(f"reset symbol {name}: not in symbols")
                 continue
-            target = (native_target + symbol_delta) & 0xFFFFFFFFFFFFFFFF
+            target = (native_target + symbol_delta + args.reset_offset) & 0xFFFFFFFFFFFFFFFF
             try:
                 target_offset, target_segment = file_offset(target)
                 if target_segment != "__TEXT_EXEC":
