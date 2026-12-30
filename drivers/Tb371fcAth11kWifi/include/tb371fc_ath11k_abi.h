@@ -91,7 +91,7 @@ struct nw_wifi_status {
 typedef int (*nw_packet_reader)(void *context, size_t offset, void *destination, size_t length);
 
 struct nw_wifi_events {
-    void (*scan_done)(void);
+    void (*scan_done)(int success);
     void (*connect_done)(int result);
     void (*link_lost)(int reason);
     void (*rx)(const uint8_t *eth, size_t len);
@@ -99,6 +99,7 @@ struct nw_wifi_events {
     void (*rx_packet)(void *context, size_t length, nw_packet_reader reader);
     void (*link_update)(const struct nw_wifi_status *status);
     void (*rx_packet_ex)(void *context, size_t length, nw_packet_reader reader, uint32_t csum_flags);   /* optional; mirrors UniXNU/Ath12kWifi */
+    void (*scan_cache_updated)(void);   /* optional: a successful scan refreshed held BSS entries */
 };
 
 #define NW_WIFI_SCAN_FREQUENCIES_MAX 32
