@@ -1762,15 +1762,6 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
     weak_o=fp_dir/'FirstPassWeakDefaults.o'
     _cc(weak_c,weak_o)
     objs.append(weak_o)
-    # Host-tested NXP TFA9894 core (register plan, MTP unlock, CFSM mute, .cnt check),
-    # the real tb371fc speaker amplifier. Compiled with the kernel C flags so it is
-    # verified to build for the target as well as on the host unit test.
-    _tfa_core=ROOT/'kits/tb371fc/Tfa9894Core.c'
-    if _tfa_core.is_file():
-        _tfa_core_o=fp_dir/'Tfa9894Core.o'
-        _cc(_tfa_core,_tfa_core_o,extra=('-I',str(ROOT/'kits/tb371fc')))
-        objs.append(_tfa_core_o)
-        src_hashes[str(_tfa_core.relative_to(ROOT))]=sha(_tfa_core)
     if _use_macos27_gpu:
         for stem,sym,fw_path,check_elf in (
             ('GmuFirmware','native_gpu_gmu_firmware',_gmu_p,False),
