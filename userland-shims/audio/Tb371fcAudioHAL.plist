@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- SPDX-License-Identifier: BSD-2-Clause-Patent -->
-<!-- CoreAudio AudioServerPlugIn bundle descriptor for Xiaomi Pad 6 (tb371fc: AW88261 + WCD9380). -->
+<!-- CoreAudio AudioServerPlugIn bundle descriptor for Lenovo Pad Pro 12.7 TB371FC (quad TFA9894 on i2c15 + WCD9380). -->
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>

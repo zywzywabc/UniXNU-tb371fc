@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Full-duplex audio through tb371fc's SM8250 audio DSP (ADSP/APR) for macOS CoreAudio HAL (hal/Tb371fcAudioPlugIn.c):
-//   - Playback (RX): shared out ring -> ASM session 1 (48 kHz stereo 16-bit LPCM) -> ADM RX COPP -> AFE port 0x9020
-//     (tertiary TDM to quad AW88261 smart amplifiers).
+//   - Playback (RX): shared out ring -> ASM session 1 (48 kHz stereo 16-bit LPCM) -> ADM RX COPP -> AFE port 0x9000
+//     (PRIMARY_TDM_RX_0 on MI2S0 to quad NXP TFA9894 smart amplifiers on i2c15).
 //   - Capture  (TX): WCD9380 over SoundWire TX (swr2) -> AFE port 0xB037 (TX_CODEC_DMA_TX_3) -> ADM TX COPP ->
 //     ASM session 2 (48 kHz mono 16-bit LPCM) -> shared in ring.
 //
@@ -11,7 +11,7 @@
 // Boot arguments:
 //   adsp=2  starts ADSP + APR only
 //   adsp=3  also starts this full-duplex audio service (amps stay silent until armed)
-//   adsp=4  also arms AW88261 speakers automatically at -12 dB (kAmpSafeCapSteps)
+//   adsp=4  also arms the TFA9894 speakers automatically at -12 dB (AUD_VOL_SAFE_CAP_STEPS)
 //   audio=4 direct boot microphone capture test ([mic] / [mic capture] peak & completed periods)
 //   audio=12 full runtime playback + capture (equivalent to adsp=4 + capture ready)
 #include <IOKit/IOLib.h>
@@ -37,9 +37,9 @@ extern kmod_info_t g_kernel_kmod_info;
 void tb371fc_sound_static_init(void) __asm__("__GLOBAL__sub_I_Tb371fcSoundService.cpp");
 void sheng_audio_service_start(void);
 extern volatile int32_t native_audio_service[8];
-// Line settings: see Tb371fcSound.h. Sync mode 1, not inverted (AudioBoard.h): with mode 0 two of the four
-// AW88261 amplifiers lost the clock in silence and none switched (perf48).
-Tb371fcSoundLine tb371fc_sound_line = {1, 0, 1, 4, 0x3, 2};
+// Line settings: see Tb371fcSound.h. Primary TDM on MI2S0 (board DTS q6afedai dai@18): sync-mode 1, sync-src 1,
+// data-out 0, invert-sync 1, data-delay 1, data-align 0.
+Tb371fcSoundLine tb371fc_sound_line = {1, 1, 1, 4, 0x3, 2};
 }
 
 // Weak bitwise fallback for __uint128_t division when Linux kernel toolchain omits compiler-rt builtins.
@@ -65,13 +65,12 @@ constexpr uint32_t kTxBufOffset = 32768u;  // Upper 32 KiB of the 64 KiB mapped 
 static_assert((kTxBufOffset % 64u) == 0u && (kInPeriodBytes % 64u) == 0u,
               "Microphone capture slots must align to 64-byte Hexagon cache lines");
 constexpr uint32_t kLead = 30u * kPeriod, kKeepMs = 5000u;
-[[maybe_unused]] constexpr uint32_t kAmpSafeCapSteps = 96u; // -12.0 dB (matches AudioBoard.h AW_VOL_SAFE_CAP_STEPS)
+[[maybe_unused]] constexpr uint32_t kAmpSafeCapSteps = AUD_VOL_SAFE_CAP_STEPS; // -12.0 dB
 constexpr uint32_t kMaxClockRecoveries = 3u;
 
 // SM8250 QDSP6 APR service IDs, ports, sessions, and opcodes (verified against Linux mainline q6afe.c / q6asm.c / q6adm.c).
 constexpr uint8_t  kCore = 3, kAfe = 4, kAsm = 7, kAdm = 8;
-constexpr uint16_t kRxPort = 0x9020;       // AFE_PORT_ID_TERTIARY_TDM_RX_0 (quad AW88261)
-constexpr uint16_t kTxIvPort = 0x9021;     // AFE_PORT_ID_TERTIARY_TDM_TX_0 (0236: 8-ch IV2CH feedback)
+constexpr uint16_t kRxPort = AUD_AFE_PORT_PRI_TDM_RX; // 0x9000 AFE_PORT_ID_PRIMARY_TDM_RX_0 (quad TFA9894 on MI2S0)
 constexpr uint16_t kTxPort = 0xB037;       // AFE_PORT_ID_TX_CODEC_DMA_TX_3 (WCD9380 SoundWire TX)
 constexpr uint16_t kRxSession = (1u << 8) | 1u;
 constexpr uint16_t kTxSession = (2u << 8) | 1u;
@@ -102,11 +101,6 @@ uint32_t gOutInFlight;
 int64_t  gBaseLead;
 uint64_t gOutLastDone;
 uint32_t gOutClockRecoveries;
-
-// IV2CH feedback (TERTIARY_TDM_TX_0, patch 0236) state
-bool gIvFeedbackEnabled;
-bool gIvFeedbackRunning;
-bool gAllowFullScale;
 
 // Capture (TX) state
 bool gInRunning;
@@ -216,7 +210,8 @@ bool afeClock(const char *what, uint32_t clkId, uint32_t hz) {
     return command(what, kAfe, 0x100f3, &p, sizeof p, 0, 0);
 }
 bool rxClock(uint32_t hz) {
-    return afeClock(hz ? "rx clock on" : "rx clock off", 0x204u, hz);
+    // Q6AFE_LPASS_CLK_ID_PRI_TDM_IBIT = 0x200 (q6afe.h); the tertiary TDM IBIT was 0x204.
+    return afeClock(hz ? "rx clock on" : "rx clock off", AUD_AFE_CLK_PRI_TDM_IBIT, hz);
 }
 // SM8250 QDSP6 AFE remote LPASS core HW power votes (q6afe.c: 0x100f4 -> rsp 0x100f5 / basic rsp 0x100f4; 0239).
 uint32_t gLpassMacroHandle;
@@ -267,36 +262,6 @@ void stopRxLine() {
     const uint16_t port[2] = {kRxPort, 0};
     (void)command("rx line stop", kAfe, 0x100e6, port, 4, 0, 0);
     (void)rxClock(0);
-}
-
-// 0236: AFE_PORT_ID_TERTIARY_TDM_TX_0 (0x9021) 8-ch S16_LE speaker IV2CH feedback capture.
-// Uses sync_mode=1, sync_src=1, data_out=0, invert_sync=0, data_delay=1, slot_mask=0xff.
-bool startIvFeedbackLine() {
-    if (!gIvFeedbackEnabled || gIvFeedbackRunning) return gIvFeedbackRunning;
-    struct __attribute__((packed)) {
-        uint32_t version, channels, rate, bits;
-        uint16_t format, mode, source, slots, output, invert, delay, width;
-        uint32_t mask;
-    } tdm = {1u, 8u, kRate, 16u, 0u, 1u, 1u, 8u, 0u, 0u, 1u, 32u, 0xffu};
-    struct __attribute__((packed)) {
-        uint32_t version; uint16_t channels, bits; uint32_t align; uint16_t offset[8];
-    } map = {1u, 8u, 16u, 0u, {}};
-    for (unsigned i = 0; i < 8u; ++i) map.offset[i] = static_cast<uint16_t>(2u * i);
-    const uint16_t port[2] = {kTxIvPort, 0};
-    const bool ok = portParameter(kTxIvPort, "iv tx line format", 0x1020c, 0x1029d, &tdm, sizeof tdm) &&
-                    portParameter(kTxIvPort, "iv tx slot map", 0x1028a, 0x10297, &map, sizeof map) &&
-                    command("iv tx line start", kAfe, 0x100e5, port, 4, 0, 0);
-    gIvFeedbackRunning = ok;
-    (void)tb371fc_audio_set_iv2ch_active(ok ? 1 : 0);
-    IOLog("Tb371fcSound: IV2CH TERT_TDM_TX_0 (0x9021) 8-ch start=%d\n", ok ? 1 : 0);
-    return ok;
-}
-void stopIvFeedbackLine() {
-    if (!gIvFeedbackRunning) return;
-    const uint16_t port[2] = {kTxIvPort, 0};
-    (void)command("iv tx line stop", kAfe, 0x100e6, port, 4, 0, 0);
-    gIvFeedbackRunning = false;
-    (void)tb371fc_audio_set_iv2ch_active(0);
 }
 
 // WCD9380 TX capture over AFE_PORT_ID_TX_CODEC_DMA_TX_3 (0xB037), 48 kHz mono 16-bit LPCM.
@@ -555,13 +520,11 @@ bool startOutput() {
     gOutLastDone = nowMs();
     fillOut();
     __atomic_or_fetch(&gCtl->state, ShengAudioOutputRunning, __ATOMIC_ACQ_REL);
-    IOLog("Tb371fcSound: [audio-io] playing (48 kHz stereo -> AW88261 TDM)\n");
-    if (gIvFeedbackEnabled) (void)startIvFeedbackLine();
+    IOLog("Tb371fcSound: [audio-io] playing (48 kHz stereo -> TFA9894 primary TDM)\n");
     if (tb371fc_audio_amps("check", 0) != 0) {
-        // Recover quad AW88261 smart amps if they dropped out after sleep or ADSP reset.
-        const uint32_t cap = aw_safe_cap_steps(gIvFeedbackRunning ? 1 : 0, gAllowFullScale ? 1 : 0);
+        // Recover the quad TFA9894 amps if they dropped out after sleep or ADSP reset.
         (void)tb371fc_audio_amps("setup", 0);
-        (void)tb371fc_audio_amps("on", cap);
+        (void)tb371fc_audio_amps("on", AUD_VOL_SAFE_CAP_STEPS);
     }
     tb371fc_audio_line(1);
     return true;
@@ -570,7 +533,6 @@ void stopOutput() {
     const uint64_t played = gOutDone - gOutFirst;
     gOutRunning = false;
     tb371fc_audio_line(0);
-    stopIvFeedbackLine();
     closeRxStream();
     stopRxLine();
     gOutInFlight = 0;
@@ -650,27 +612,20 @@ void soundThread(void *, wait_result_t) {
     IOLog("Tb371fcSound: service %d (ABI v%u, %s)\n", native_audio_service[0], SHENG_AUDIO_VERSION,
           micReady ? "full-duplex" : "output-only, mic gated");
 
-    uint32_t adspStage = 0, audioStage = 0, iv2chArg = 0, fullArg = 0;
+    uint32_t adspStage = 0, audioStage = 0;
     (void)PE_parse_boot_argn("adsp", &adspStage, sizeof adspStage);
     (void)PE_parse_boot_argn("audio", &audioStage, sizeof audioStage);
-    (void)PE_parse_boot_argn("tb371fc-audio-iv2ch", &iv2chArg, sizeof iv2chArg);
-    (void)PE_parse_boot_argn("tb371fc-audio-full", &fullArg, sizeof fullArg);
-    gIvFeedbackEnabled = (iv2chArg != 0u);
-    gAllowFullScale = (fullArg != 0u);
 
     // Verification hook matching https://unixnu.com/porting/audio Section 5: audio=4 runs direct capture self-test.
     if (audioStage == 4u) runDirectCaptureTest();
 
-    // adsp=4 or audio>=12: arm AW88261 speakers. When tb371fc-audio-iv2ch=1, start IV2CH feedback
-    // BEFORE computing the initial ceiling so the amp cap isn't stuck at -12.0 dB until first stream start.
+    // adsp=4 or audio>=12: arm the quad TFA9894 speakers at the -12.0 dB safe ceiling.
     if (adspStage >= 4u || audioStage >= 12u) {
-        if (gIvFeedbackEnabled) (void)startIvFeedbackLine();
-        const uint32_t cap = aw_safe_cap_steps(gIvFeedbackRunning ? 1 : 0, gAllowFullScale ? 1 : 0);
+        const uint32_t cap = AUD_VOL_SAFE_CAP_STEPS;
         const int setup = tb371fc_audio_amps("setup", 0), check = setup ? setup : tb371fc_audio_amps("check", 0);
         const int armed = setup ? setup : tb371fc_audio_amps("on", cap);
         if (check) IOLog("Tb371fcSound: amplifier check %d\n", check);
-        IOLog("Tb371fcSound: speakers automatic at %u steps (iv2ch_en=%d iv2ch_run=%d full=%d): %d\n",
-              cap, gIvFeedbackEnabled ? 1 : 0, gIvFeedbackRunning ? 1 : 0, gAllowFullScale ? 1 : 0, armed);
+        IOLog("Tb371fcSound: speakers automatic at %u steps: %d\n", cap, armed);
     }
 
     uint64_t outStopAsked = 0, outRetry = 0, inStopAsked = 0, inRetry = 0;

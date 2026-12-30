@@ -60,7 +60,7 @@ Verified milestone summary across **Patch 01 → Patch 51** on **Xiaomi Pad 6 (`
 
 ## 6. Other `tb371fc` Hardware & Drivers
 
-- Consolidated fixes across audio (`AW88261` + HAL sandbox plist), Bluetooth (`IBS wake spam` rate-limit), keyboard (`Nanosic 803`), pen charger (`RX1665`), touch (`NT36532`), `UFS WB` (QD=32 / SCSI UNMAP / `0214` / `0215`), `USB-C`, `Wi-Fi` (`QCA6390`), `Tb371fcCamera` stage1 boot fix, `Tb371fcDisplayPort`, sensors/PM orchestrator, fast charge, and `Venus`.
+- Consolidated fixes across audio (`TFA9894` + HAL sandbox plist), Bluetooth (`IBS wake spam` rate-limit), keyboard (`Nanosic 803`), pen charger (`RX1665`), touch (`NT36532`), `UFS WB` (QD=32 / SCSI UNMAP / `0214` / `0215`), `USB-C`, `Wi-Fi` (`QCA6390`), `Tb371fcCamera` stage1 boot fix, `Tb371fcDisplayPort`, sensors/PM orchestrator, fast charge, and `Venus`.
 - **`Tb371fcVirtualUvc`** (`scripts/build-tb371fc-uvc.py` + `scripts/usb-uvc-26C5035r.json`) is wired into `scripts/build-gop-legacy-display.py` with **385 HC + 343 Port PAC vtable slots** verified and deduplicated against `Tb371fcUsbXhci`.
 
 ## Before vs. After Summary

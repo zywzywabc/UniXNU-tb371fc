@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// Darwin userland CoreAudio AudioServerPlugIn HAL shim for Xiaomi Pad 6 (tb371fc).
+// Darwin userland CoreAudio AudioServerPlugIn HAL shim for Lenovo Pad Pro 12.7 (TB371FC).
 //
 // Exposes "Speaker", "Hawking" (VirtualAudio companion), and "Codec" (4-channel 'MCCs'=4 WCD9380 mic)
 // to CoreAudio / mediaserverd and bridges volume/mute/micbias changes directly to Tb371fcAudioDevice &
@@ -8,7 +8,7 @@
 // Attribution:
 //   Darwin 26/27 AudioServerPlugIn COM ABI & VirtualAudio routing conventions informed by
 //   oosexgang/hakios-xnu-kernel (components/audio/audio_plugin.c, APSL-2.0).
-//   Clean-room BSD-2-Clause-Patent implementation targeting tb371fc's AW88261 + WCD9380 drivers.
+//   Clean-room BSD-2-Clause-Patent implementation targeting TB371FC's TFA9894 + WCD9380 drivers.
 #include "tb371fc_audio_hal_core.h"
 
 #ifdef __APPLE__

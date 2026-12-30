@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// Pure-C11 CoreAudio AudioServerPlugIn HAL object model & DSP helpers for Xiaomi Pad 6 (tb371fc).
+// Pure-C11 CoreAudio AudioServerPlugIn HAL object model & DSP helpers for Lenovo Pad Pro 12.7 (TB371FC).
 //
 // Wires Darwin 26/27 CoreAudio / VirtualAudio.plugin HAL routes directly to tb371fc's kernel drivers:
-//   - "Speaker" -> Tb371fcAudioDevice (quad AW88261 smart amps, 48 dB linear-dB volume + mute)
+//   - "Speaker" -> Tb371fcAudioDevice (quad TFA9894 smart amps on i2c15, safe-capped volume + mute)
 //   - "Hawking" -> silent 1-channel companion input required by Darwin VirtualAudio speaker routing
 //   - "Codec"   -> Tb371fcWcd9380 (quad AMIC1..4 capture, 'MCCs' MaxInputChannelCount = 4,
 //                  data sources 'imic'/'smic'/'fmic'/'lmic' mapped to WCD9380 MICBIAS1..4 @ 2750 mV)
@@ -11,7 +11,7 @@
 //   Darwin 26/27 CoreAudio AudioServerPlugIn COM layout, VirtualAudio UIDs ("Speaker"/"Hawking"/"Codec"),
 //   'MCCs' 4-mic custom property, and 48 dB NaN-safe volume curve informed by oosexgang/hakios-xnu-kernel
 //   (components/audio/audio_plugin.c, APSL-2.0; see userland-shims/README.md).
-//   Clean-room BSD-2-Clause-Patent implementation targeting tb371fc's AW88261 + WCD9380 IOKit services.
+//   Clean-room BSD-2-Clause-Patent implementation targeting TB371FC's TFA9894 + WCD9380 IOKit services.
 #ifndef TB371FC_USERLAND_AUDIO_HAL_CORE_H
 #define TB371FC_USERLAND_AUDIO_HAL_CORE_H
 

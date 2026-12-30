@@ -44,8 +44,10 @@ Panel: 2944x1840 (12.7", 3K DSC video mode per stock DTBO), BOE / Tianma variant
 - Touch: `package/TouchBoard.h` QUP wrapper 0x8c0000, SE 0x880000, GCC wrap2 vote masks/halts/RCG,
   SPI_FIRST 40 / CS 43 / IRQ 68 / panel-id 82.
 - Backlight: `package/BacklightBoard.h` KTZ8866 on i2c5 (0x00994000, HWEN GPIO 54) and i2c11.
-- Audio: `package/AudioBoard.h` four TFA9894 on i2c15 (0x00884000), addresses 0x34..0x37, reset GPIOs
-  115/117/118/116, shared primary TDM.
+- Audio: `package/AudioBoard.h` four TFA9894 on i2c15 (0x00884000, QUPV3_2 SE2; GCC vote 0x52010 bits 0/1/2/3/5,
+  RCG 0x1e140; pins GPIO 44/45 SOUTH func 1), addresses 0x34..0x37, reset GPIOs 115/117/118/116 (active high),
+  shared primary TDM `PRIMARY_TDM_RX_0` (q6afedai DAI 24, AFE port 0x9000, IBIT 0x200) on MI2S0
+  (GPIO 138/139/140/141 WEST func 1, 8 mA; sync-mode 1, sync-src 1, data-out 0, invert-sync 1, data-delay 1).
 - DRAM: `dram_size = 0x200000000` (8 GiB SKU); gaps inside the window are handed to XNU through
   `darwinboot-memory-excluded` (64 slots).
 - Kernel cmdline: macOS profile 987/1000 B (1000 B with `data-reset=1`), `data_gib = 44` inside the 64 GiB
@@ -60,3 +62,21 @@ Panel: 2944x1840 (12.7", 3K DSC video mode per stock DTBO), BOE / Tianma variant
 3. Firmware blobs extracted from the tablet's vendor partition (novatek boe/tm, tfa98xx.cnt,
    a650_gmu.bin, a650_sqe.fw, a650_zap.mbn, adsp/cdsp/slpi/venus, QCA6390 ath11k + bt) — fetched at build
    time, never committed.
+
+## Audio driver status (TFA9894)
+
+Implemented in `package/Tb371fcAudio.cpp` + `package/Tfa9894Core.h` (host-tested by `AudioTests.c` / `Tfa9894CoreTests.c`):
+
+- i2c15 bring-up: QUPV3_2 wrapper 2 + SE2 clock votes (GCC 0x52010 bits 0/1/2/3/5, halts 0x1e004/0x1e008/0x1e13c/0x23270/0x23278),
+  SE2 RCG pointed at 19.2 MHz TCXO, GPIO 44/45 muxed to `qup15`, GENI SE I2C protocol check, 8-bit reg + 16-bit BE data.
+- Reset (active-high 1 ms pulse), probe of REVISIONNUMBER 0x03 (low byte 0x94) and STATUS 0x10 for all four amps.
+- `tfa98xx_init()` register path: I2CR (0x00 bit 4), DSP reset (0x90 bit 0), MTP unlock (0x0F = 0x5A6B, 0xA0 = 0xFB ^ 0x5A),
+  the per-revision optimal-settings table from `tfa9894_specific()` (0x0a94 / 0x1a94 / 0x2a94 / 0x3a94).
+- CFSM soft mute (0x51 bit 3) and VOL (0x51[15:8], 0x00 = 0 dB, 0.5 dB per step, 0xFF = mute); safe -12.0 dB ceiling,
+  clock gating on STATUS.CLKS (bit 6), fault shutdown on OTDS/OVDS/UVDS/OCDS.
+- Primary TDM pinmux (MI2S0) and the playback path in `Tb371fcSound.cpp` moved to AFE port 0x9000 / IBIT 0x200.
+
+Not implemented yet: downloading the `.cnt` container into the CoolFlux DSP (Linux `tfaRunSpeakerBoost()` /
+`tfa_container.c`: DSP RPC message protocol, patch/config/preset processing). The containers are staged as weak symbols
+and validated (`tfa9894_container_valid`), but until that state machine is ported the amps stay register-configured and
+soft-muted, so speakers are not expected to produce audio yet.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// Public interface for tb371fc's internal audio driver (quad AW88261 smart amps + LPASS/ADSP + CoreAudio bridge).
+// Public interface for tb371fc's internal audio driver (quad NXP TFA9894 smart amps on i2c15 + LPASS/ADSP + CoreAudio bridge).
 #ifndef TB371FC_AUDIO_H
 #define TB371FC_AUDIO_H
 
@@ -22,25 +22,23 @@ extern volatile int32_t  tb371fc_audio_volume_db_tenths;
 extern volatile uint32_t tb371fc_audio_muted;
 extern volatile uint32_t tb371fc_audio_silence_automute;
 extern volatile uint32_t tb371fc_audio_peak_sample;
-extern volatile uint32_t tb371fc_audio_iv2ch_active;
 extern volatile int tb371fc_audio_error;
 
-// Weak-linked optional AW88261 ACF tuning blob (staged from .cache/firmware/audio/aw882xx_acf.bin).
-extern const uint8_t tb371fc_audio_acf_fw[] __attribute__((weak_import));
-extern const uint32_t tb371fc_audio_acf_size __attribute__((weak_import));
+// Weak-linked TFA9894 DSP tuning containers staged from .cache/firmware/audio (tfa98xx_QS.cnt / tfa98xx_YC.cnt).
+extern const uint8_t tb371fc_audio_tfa9894_qs_fw[] __attribute__((weak_import));
+extern const uint32_t tb371fc_audio_tfa9894_qs_size __attribute__((weak_import));
+extern const uint8_t tb371fc_audio_tfa9894_yc_fw[] __attribute__((weak_import));
+extern const uint32_t tb371fc_audio_tfa9894_yc_size __attribute__((weak_import));
 
 // Staged entry point invoked from LegacyDisplayProbe.cpp's late probe (boot arg: tb371fc-audio=<0..5>).
 void tb371fc_audio_probe(void);
 
-// Amplifiers by command, for test images: "setup", "status", "clock", "on" (steps: eighths of a dB of attenuation), "off".
+// Amplifiers by command, for test images: "setup", "check", "tune", "status", "clock", "on" (steps: eighths of a dB of attenuation), "off".
 int tb371fc_audio_amps(const char *verb, uint32_t steps);
 void tb371fc_audio_line(int running);
 void tb371fc_audio_line_poll(uint64_t now_ms);   // from the sound thread while the line runs
 
-// Notify whether TERTIARY_TDM_TX_0 IV2CH feedback capture is active (unlocks volume cap above -12 dB safely).
-int tb371fc_audio_set_iv2ch_active(int active);
-
-// Runtime master volume (0..100% or -480..0 tenths of dB) and mute controls across all active AW88261 amps.
+// Runtime master volume (0..100% or -480..0 tenths of dB) and mute controls across all active TFA9894 amps.
 int tb371fc_audio_set_volume_percent(unsigned percent);
 int tb371fc_audio_set_volume_db_tenths(int32_t db_tenths);
 int tb371fc_audio_set_mute(int muted);

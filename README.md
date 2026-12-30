@@ -49,7 +49,7 @@ All 21 drivers are verified by `scripts/check-tb371fc.py --board-only` and backe
 | **USB 3.0 & USB-C** | `Tb371fcUsbHost.cpp`, `Tb371fcUsbC.cpp`, `scripts/patch-xhci-single-ir.py` | `tb371fc-usb=5`, `tb371fc-usbc=4` | Native 3-IR (`GICD_ISPENDR`), `3/3` U3/LPM + `1/1` MSD dedicated workloop patch + `1/1` in-kernel HID personality, `vbus_in` SPMI race fix | Hardware-booted; 3-IR + MSD fix ready to test |
 | **Wi-Fi (QCA6390)** | `Tb371fcWifiPcie.{h,cpp}`, `Tb371fcAirport.cpp`, `drivers/Tb371fcAth11kWifi/` | `tb371fc-wifi=5` | `ath11k_pci`, `wifip2pd` auto-disable (fixes `airportd` XPC hang), `kVirtualIfRole`/`kVirtualIfParent` | Hardware-booted; `wifip2pd` fix ready to test |
 | **Bluetooth (QCA6390 H4)** | `Tb371fcBluetooth.cpp`, `Tb371fcBluetoothTty.c` | `tb371fc-bt=4` | QCA6390 coex + UART + `QUP0` `HW_CTRL` clock fix | **HID keyboard & mouse verified on hardware**; A2DP pending |
-| **Audio (Quad TFA9894 + HAL)** | `Tb371fcAudio.cpp`, `Tb371fcSound.cpp`, `hal/Tb371fcAudioPlugIn.c` | `adsp=4` | CoreAudio HAL plugin, `-12 dB` safe cap + 500 ms silence guard, `QUP0` `HW_CTRL` clock fix | Hardware-booted; `HW_CTRL` fix ready to test |
+| **Audio (Quad TFA9894 + HAL)** | `Tb371fcAudio.cpp`, `Tb371fcSound.cpp`, `hal/Tb371fcAudioPlugIn.c` | `adsp=4` | CoreAudio HAL plugin, `-12 dB` safe cap + 500 ms silence guard, TFA9894 register driver on i2c15 (QUPV3_2 SE2) + primary TDM (MI2S0) | Register driver builds; DSP container load + on-device test pending |
 | **Touch, Buttons & Keyboard** | `TouchProbe.cpp`, `Tb371fcKeyboard.cpp`, `Tb371fcMacHidInput.cpp` | `tb371fc-touch=5`, `tb371fc-kbd=4`, `tb371fc-buttons=1` | NT36532 polling default (`irqArg=0`, opt-in `tb371fc-touch-irq=1`), `nanosic,803` magnetic keyboard | Touch & buttons hardware-booted; keyboard ready to test |
 | **Opt-In Tier 1 (`tb371fc-extra=1`)** | `ExtraDriversPolicy.h`, `Tb371fcSensorsSleep`, `Tb371fcFastCharge`, `Tb371fcPenCharger`, `Tb371fcDisplayPort` | **`tb371fc-extra=0`** (default safe) | Safe defaults: Hall sensors (stage 3), WFI-only sleep (stage 2, deep collapse off), FastCharge ADC + 30 s watchdog with **`CHG_EN=0`** (stage 3; 33 W stage 4 strictly opt-in), RX1665 pen (stage 4), DP Alt Mode probe (stage 2) | **Gated off (`0`)** — `tb371fc-extra=1` hangs at `t=18.095s` (`Tb371fcDisplayPortService` `preModLoad()`) |
 | **Opt-In Tier 2 (`tb371fc-extra=2`)** | `Tb371fcVenus.cpp`, `Tb371fcCamera.cpp`, `Tb371fcWcd9380.cpp` | Read-only snapshot (`tb371fc-extra=1`) / active (`tb371fc-extra=2` or explicit arg) | Venus Iris2 codec, CAMSS OV13B10/Hi-846, WCD9380 mics/analog USB-C | Experimental / deferred |
@@ -114,7 +114,7 @@ gh workflow run build-gpuaddon-macos27.yml -R DevEslam1/UniXNU-tb371fc-macos27
 
 ## Proprietary Firmware Handling
 
-**No proprietary firmware blobs, IPSWs, DMGs, or secrets are tracked in Git.** Vendor firmware (`a650_gmu.bin`, `a650_sqe.fw`, `a650_zap.elf`, `novatek_nt36532_m82_fw_tm.bin`, QCA6390 Wi-Fi/BT, AW88261 ACF, ADSP ELF, `venus.mbn`) is extracted locally into `.cache/firmware/` (gitignored):
+**No proprietary firmware blobs, IPSWs, DMGs, or secrets are tracked in Git.** Vendor firmware (`a650_gmu.bin`, `a650_sqe.fw`, `a650_zap.elf`, `novatek_nt36532_m82_fw_tm.bin`, QCA6390 Wi-Fi/BT, TFA9894 tuning containers `tfa98xx_QS.cnt`/`tfa98xx_YC.cnt`, ADSP ELF, `venus.mbn`) is extracted locally into `.cache/firmware/` (gitignored):
 
 ```sh
 python3 scripts/extract-wifi-firmware.py --verify

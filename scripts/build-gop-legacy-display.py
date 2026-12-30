@@ -1645,15 +1645,8 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
         )
     # Audio tunings live outside git. tb371fc's real hardware is quad NXP TFA9894 amplifiers on
     # i2c15 (0x00884000, QUPV3_2 SE2); the per-panel tuning containers tfa98xx_QS.cnt / tfa98xx_YC.cnt
-    # come from the vendor /firmware partition. The Awinic ACF (aw882xx_acf.bin) is only present on
-    # older ROMs and stays optional; an empty weak default keeps Tb371fcAudio.cpp linked either way.
-    _acf=Path(os.environ.get('TB371FC_AUDIO_ACF') or ROOT/'.cache/firmware/audio/aw882xx_acf.bin')
-    _acf_blob=_acf.read_bytes() if _acf.is_file() else b''
-    if _acf_blob and hashlib.sha256(_acf_blob).hexdigest()!='febde0109888bd6fc66823e731001761956f03832162dc0c407ba28131e7fac3':
-        print(f'WARNING: {_acf} is not the stock Awinic tuning; embedding as-is')
-    print(f'amplifier tuning (aw acf): {len(_acf_blob)} B')
-    _acf_lines=(f'W const uint8_t tb371fc_audio_acf_fw[{max(1,len(_acf_blob))}] = {{{",".join(map(str,_acf_blob)) or "0"}}};\n'
-                f'W const uint32_t tb371fc_audio_acf_size = {len(_acf_blob)};\n')
+    # come from the vendor /firmware partition. They are validated at boot by Tfa9894Core.h.
+    _acf_lines=''
     for _tag,_env,_rel in (('qs','TB371FC_TFA9894_QS','audio/tfa98xx_QS.cnt'),
                            ('yc','TB371FC_TFA9894_YC','audio/tfa98xx_YC.cnt')):
         _cnt_p=Path(os.environ.get(_env) or (ROOT/'.cache/firmware'/_rel))
@@ -2194,7 +2187,7 @@ run([str(flip_source) if str(arg)==str(source) else str(flip_obj) if str(arg)==s
 wifi_source=ROOT/'kits/tb371fc/Tb371fcWifiPcie.cpp';wifi_obj=touch_dir/'Tb371fcWifiPcie.o'
 run([str(wifi_source) if str(arg)==str(source) else str(wifi_obj) if str(arg)==str(OUT/'LegacyDisplayProbe.o') else arg for arg in cmd]+
     ['-I',str(ROOT/'kits/tb371fc'),'-I',str(ROOT/'drivers/Tb371fcAth11kWifi/include')],cwd=r['directory'])
-# Display backlight (KTZ8866), Bluetooth (QCA6390 HS-UART), and Internal Audio (quad AW88261 + LPASS/ADSP).
+# Display backlight (KTZ8866), Bluetooth (QCA6390 HS-UART), and Internal Audio (quad TFA9894 + LPASS/ADSP).
 backlight_source=ROOT/'kits/tb371fc/Tb371fcBacklight.cpp';backlight_obj=touch_dir/'Tb371fcBacklight.o'
 run([str(backlight_source) if str(arg)==str(source) else str(backlight_obj) if str(arg)==str(OUT/'LegacyDisplayProbe.o') else arg for arg in cmd]+
     ['-I',str(ROOT/'kits/tb371fc')],cwd=r['directory'])
@@ -2389,7 +2382,7 @@ sources=[ROOT/'drivers/GopFramebuffer/NativeLegacyDisplay.cpp',ROOT/'drivers/Gop
          wifi_source,ROOT/'kits/tb371fc/Tb371fcWifiPcie.h',ROOT/'kits/tb371fc/WifiPcieBoard.h',
          backlight_source,ROOT/'kits/tb371fc/Tb371fcBacklight.h',ROOT/'kits/tb371fc/BacklightBoard.h',
          bt_source,ROOT/'kits/tb371fc/Tb371fcBluetooth.h',ROOT/'kits/tb371fc/BluetoothBoard.h',
-         audio_source,ROOT/'kits/tb371fc/Tb371fcAudio.h',ROOT/'kits/tb371fc/AudioBoard.h',
+         audio_source,ROOT/'kits/tb371fc/Tb371fcAudio.h',ROOT/'kits/tb371fc/AudioBoard.h',ROOT/'kits/tb371fc/Tfa9894Core.h',
          wcd_source,ROOT/'kits/tb371fc/Tb371fcWcd9380.h',ROOT/'kits/tb371fc/Wcd9380Board.h',
          sensors_source,ROOT/'kits/tb371fc/Tb371fcSensorsSleep.h',ROOT/'kits/tb371fc/SensorsSleepBoard.h',
          usbc_source,ROOT/'kits/tb371fc/Tb371fcUsbC.h',ROOT/'kits/tb371fc/UsbCBoard.h',
