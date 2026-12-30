@@ -2,21 +2,21 @@
 """Install visible early-boot probes in the stripped TB371FC macOS 27 kernel.
 
 scripts/patch-xnu-entry-probe.py cannot be used here: it needs llvm-nm symbols
-and the macOS 27 kernel is stripped.  This script finds the three instruction
-sequences directly and uses the zero padding after the Mach-O LC_UNIXTHREAD
-entry (the same cave layout as the upstream probe):
+and the macOS 27 payload kernel is stripped.  This script finds the two entry
+instruction sequences directly and can install a timed PSCI reset probe at a
+symbol address taken from the same build's unstripped kernel:
 
   stage 1, kernel entry (MMU off)      blue 24x24 square, slot 1
   stage 2, just before SCTLR_EL1.M=1   magenta 24x24 square, slot 2
-  stage 3, after the MMU is enabled    wait 6 s, then PSCI SYSTEM_RESET
+  reset probe, at --reset-symbol       wait --reset-delay s, then PSCI reset
 
 The colours go into the bottom-right status area painted by DarwinBoot's
-green slot 0.  A reboot about six seconds after the magenta square proves the
-CPU got through the MMU enable even though the framebuffer may no longer be
-mapped.  This is a bring-up probe only.
+green slot 0.  The reset probe is a noreturn branch placed on the first
+instruction of the chosen symbol, so it proves only that control reached the
+symbol; it does not execute the symbol.  This is a bring-up probe only.
 """
+import argparse
 import struct
-import sys
 from pathlib import Path
 
 STAGE1_WORDS = (
@@ -36,14 +36,6 @@ STAGE2_WORDS = (
     0x54FFFF41, 0xD5033F9F, 0xD5181000, 0x14000000,
 )
 
-STAGE3_WORDS = (
-    0xD2A00600, 0xD53BE021, 0xD29A0002, 0xF2A0DBA2,
-    0xF2C00002, 0x8B020022, 0xD5033FDF, 0xD53BE021,
-    0xEB02003F, 0x54FFFFA3, 0x52800120, 0x72B08000,
-    0xAA1F03E1, 0xAA1F03E2, 0xAA1F03E3, 0xD4000003,
-    0xD503205F, 0x17FFFFFF,
-)
-
 CAVE1 = 0x04
 CAVE2 = 0x78
 CAVE3 = 0xD8
@@ -56,10 +48,52 @@ def branch(from_va, to_va):
     return 0x14000000 | ((delta // 4) & 0x03FFFFFF)
 
 
+def movz_x(reg, imm16, hw=0):
+    return 0xD2800000 | (hw << 21) | ((imm16 & 0xFFFF) << 5) | reg
+
+
+def movk_x(reg, imm16, hw=0):
+    return 0xF2800000 | (hw << 21) | ((imm16 & 0xFFFF) << 5) | reg
+
+
+def reset_words(delay):
+    ticks = 19_200_000 * delay
+    return (
+        0xD2A00600, 0xD53BE021,
+        movz_x(2, ticks & 0xFFFF),
+        movk_x(2, (ticks >> 16) & 0xFFFF, 1),
+        movk_x(2, (ticks >> 32) & 0xFFFF, 2),
+        0x8B020022, 0xD5033FDF, 0xD53BE021, 0xEB02003F, 0x54FFFFA3,
+        0x52800120, 0x72B08000, 0xAA1F03E1, 0xAA1F03E2, 0xAA1F03E3,
+        0xD4000003, 0xD503205F, 0x17FFFFFF,
+    )
+
+
+def load_symbols(path):
+    symbols = {}
+    for line in Path(path).read_text(errors="ignore").splitlines():
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        try:
+            address = int(parts[0], 16)
+        except ValueError:
+            continue
+        symbols.setdefault(parts[2], address)
+    return symbols
+
+
 def main():
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: patch-tb371fc-entry-blue.py KERNEL.macho")
-    path = Path(sys.argv[1])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("kernel")
+    parser.add_argument("--symbols", help="nm -n output from the unstripped kernel of this build")
+    parser.add_argument("--reset-symbol", default="_arm_vm_init")
+    parser.add_argument("--reset-delay", type=int, default=8)
+    args = parser.parse_args()
+    if not 1 <= args.reset_delay <= 3600:
+        parser.error("--reset-delay must be in 1..3600")
+
+    path = Path(args.kernel)
     data = bytearray(path.read_bytes())
     magic, = struct.unpack_from("<I", data, 0)
     if magic != 0xFEEDFACF:
@@ -74,7 +108,7 @@ def main():
             raise SystemExit("malformed load command")
         if cmd == 0x19:  # LC_SEGMENT_64
             name, vmaddr, vmsize, fileoff, filesize = struct.unpack_from("<16sQQQQ", data, offset + 8)
-            segments.append((vmaddr, vmsize, fileoff, filesize))
+            segments.append((vmaddr, vmsize, fileoff, filesize, name.rstrip(b"\0").decode("ascii", "replace")))
         elif cmd == 0x5:  # LC_UNIXTHREAD
             entry = struct.unpack_from("<Q", data, offset + 16 + 32 * 8)[0]
         offset += size
@@ -82,23 +116,23 @@ def main():
         raise SystemExit("no LC_UNIXTHREAD entry")
 
     def file_offset(va):
-        for vmaddr, vmsize, fileoff, filesize in segments:
+        for vmaddr, vmsize, fileoff, filesize, name in segments:
             if vmaddr <= va < vmaddr + min(vmsize, filesize):
-                return fileoff + (va - vmaddr)
+                return fileoff + (va - vmaddr), name
         raise SystemExit(f"{va:#x} is not in a file-backed segment")
 
     def word(va):
-        return struct.unpack_from("<I", data, file_offset(va))[0]
+        return struct.unpack_from("<I", data, file_offset(va)[0])[0]
 
     def write_word(va, value):
-        struct.pack_into("<I", data, file_offset(va), value)
+        struct.pack_into("<I", data, file_offset(va)[0], value)
 
     def require_zero(va, count, what):
         for index in range(count):
             if word(va + 4 * index) != 0:
                 raise SystemExit(f"{what} padding at {va + 4 * index:#x} is not empty")
 
-    entry_offset = file_offset(entry)
+    entry_offset = file_offset(entry)[0]
     first = struct.unpack_from("<I", data, entry_offset)[0]
     if first >> 26 != 0b000101:
         raise SystemExit(f"kernel entry {entry:#x} is not a branch-only entry ({first:#010x})")
@@ -115,14 +149,12 @@ def main():
     if len(matches) != 1:
         raise SystemExit(f"expected one SCTLR/ISB/CPACR/TCR sequence, found {len(matches)}")
     mmu_enable = matches[0]
-    after_mmu = mmu_enable + 0x20
 
     cave1 = entry + CAVE1
     cave2 = entry + CAVE2
     cave3 = entry + CAVE3
     require_zero(cave1, len(STAGE1_WORDS) + 1, "stage 1")
     require_zero(cave2, len(STAGE2_WORDS), "stage 2")
-    require_zero(cave3, len(STAGE3_WORDS), "stage 3")
 
     write_word(entry, branch(entry, cave1))
     for index, value in enumerate(STAGE1_WORDS):
@@ -134,12 +166,37 @@ def main():
         write_word(cave2 + 4 * index, value)
     write_word(cave2 + 4 * (len(STAGE2_WORDS) - 1), branch(cave2 + 4 * (len(STAGE2_WORDS) - 1), mmu_enable + 4))
 
-    write_word(after_mmu, branch(after_mmu, cave3))
-    for index, value in enumerate(STAGE3_WORDS):
-        write_word(cave3 + 4 * index, value)
+    if args.symbols:
+        symbols = load_symbols(args.symbols)
+        chosen = None
+        for name in (args.reset_symbol, "_machine_startup", "_kernel_bootstrap", "_arm_init"):
+            target = symbols.get(name)
+            if target is None:
+                print(f"reset symbol {name}: not in symbols")
+                continue
+            try:
+                target_offset, target_segment = file_offset(target)
+                check = branch(target, cave3)
+            except SystemExit as error:
+                print(f"reset symbol {name}: unusable ({error})")
+                continue
+            chosen = (name, target, target_segment, check)
+            break
+        if chosen is None:
+            print("no usable reset symbol; skipping the symbol reset probe")
+        else:
+            name, target, target_segment, _ = chosen
+            words = reset_words(args.reset_delay)
+            require_zero(cave3, len(words), "reset")
+            write_word(target, branch(target, cave3))
+            for index, value in enumerate(words):
+                write_word(cave3 + 4 * index, value)
+            print(f"reset probe: {name} {target:#x} ({target_segment}) -> {cave3:#x}, {args.reset_delay}s")
+    else:
+        print("no --symbols supplied; skipping the symbol reset probe")
 
     path.write_bytes(data)
-    print(f"probes: entry {entry:#x} -> {start_first_cpu:#x}; mmu {mmu_enable:#x}; after {after_mmu:#x}")
+    print(f"entry probes: entry {entry:#x} -> {start_first_cpu:#x}; mmu {mmu_enable:#x}")
 
 
 if __name__ == "__main__":
