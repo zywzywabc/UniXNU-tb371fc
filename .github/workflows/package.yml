@@ -409,6 +409,10 @@ jobs:
           cp "$SYMBOLS" "../$WORK_DIR/boot/tb371fc.symbols.txt"
           grep -E ' (_arm_init|_arm_vm_init|_machine_startup|_kernel_bootstrap|_kernel_startup_bootstrap)$' "$SYMBOLS" || true
           mcopy -i "../$WORK_DIR/payload/payload.img" "::/EFI/UniXNU/Payloads/kernel.macho" "$KERNEL"
+          # SM8250 is ARMv8.2-A: rewrite the arm64e kernel's ARMv8.3 PAC/LRCPC/PSTATE
+          # instructions before installing the entry probes. Without this the
+          # first pacda/pacdb in _arm_init traps as UNDEF and the kernel hangs.
+          python3 scripts/rewrite-arm64e-pac.py "$KERNEL" --in-place --allow-arm64 --verify --stats
           probe_args=(--reset-symbol "$RESET_SYMBOL" --reset-offset "$RESET_OFFSET" --reset-delay 8)
           if [ -n "$RESET_VA" ]; then
             probe_args+=(--reset-va "$RESET_VA")
