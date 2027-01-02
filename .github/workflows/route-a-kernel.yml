@@ -42,6 +42,14 @@ jobs:
           git -C "$W/xnu" checkout -q FETCH_HEAD
           echo "W=$W" >> "$GITHUB_ENV"
 
+      - name: Checkout pinned Sosetta
+        run: |
+          set -euo pipefail
+          git init -q "$W/sosetta"
+          git -C "$W/sosetta" remote add origin https://github.com/cyjin-yl/sosetta.git
+          git -C "$W/sosetta" fetch -q --depth 1 origin f15eb335e81e7047bbc3b45e0e66f5df3627b71b
+          git -C "$W/sosetta" checkout -q FETCH_HEAD
+          echo "SOSETTA_ROOT=$W/sosetta" >> "$GITHUB_ENV"
       - name: Build pinned custom clang
         run: |
           set -euo pipefail
