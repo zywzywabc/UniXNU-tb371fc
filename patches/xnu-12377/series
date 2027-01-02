@@ -16,3 +16,5 @@
 12-gpu-addon-verify-recreate.patch
 13-tb371fc-edge-prime-cpu.patch
 14-macos-addon-daemons.patch
+15-native-gicv3-timer.patch
+16-native-gicv3-fiq-spi.patch
