@@ -1,0 +1,130 @@
+# Peripherals of the TB371FC in macOS: what is there and what is missing
+
+The reference is the Linux series of `cyjin-yl/tb371fc-mainline`: everything that works there should work in macOS on UniXNU too. One row per part. "Tablet" and "QEMU" say where it was really seen; a driver that only compiles says so. Boot-args are described in [ROUTE_A_MACOS_METAL_BUNDLE.md](ROUTE_A_MACOS_METAL_BUNDLE.md).
+
+State: 2027-01-01.
+
+| Part | Linux reference | macOS state | Next step |
+|---|---|---|---|
+| Panel, GPU, backlight | `drm/msm`, `0008` KTZ8866 | Tablet. Brightness slider of System Settings sets the KTZ8866 (QEMU, 2027-01-01) | GPU copy of the frame, page flip; brightness on the tablet |
+| Touch | `0023` NT36523 | The controller works on the tablet. Its events did not reach WindowServer until two missing parts were found in QEMU (2026-12-31, see "Touch, keys and pen reach nobody" in the bundle document) | A tap and a stroke on the tablet |
+| Pen | `0023`, `0069` | Written: position, pressure, tilt, both buttons as a HID digitizer; fingers are ignored while the pen is near. On the tablet the pen did nothing (2027-01-01): the controller reported valid frames without a pen. The driver had never sent the host command that Linux sends after every download (`0x7b`, on, generation 1: `tb371fc_pen_version=1`). With it the pen moves the pointer and drags on the tablet, but at the wrong place: the driver took 20 units a pixel (`novatek,stylus-resol-double`) where the controller has the 10 of `novatek,super-resolution`, which comes first in the Linux driver. So the pointer went half the way. With the right scale the owner reports the pen as fixed on the tablet (2027-01-02 local time); pressure and tilt have not been looked at there yet. At more than 120 Hz the controller stays in mode 1 | The app Pen Pad (`package/MacPenPad`) shows pressure and tilt; `kern.tb_input="w …"` moves a pen in QEMU. Then the tablet |
+| Keyboard cover, touchpad | `i2c-hid`, `0060` | The cover works on the tablet; events as for touch. QEMU: a command typed on the test keyboard ran in Terminal | A key on the tablet; touchpad gestures |
+| Volume keys, battery, clock, CPU speed, microSD | PMIC, MM8013, RTC, EPSS, `sdhci-msm` | Tablet | Clock offset; writable data volume; the card at 100 MHz (`sdcc2-uhs=1`, host test only) |
+| USB network | – (gadget) | QEMU: macOS configures it by itself (DHCP, IPv6, name server), TCP answers | Try on the tablet |
+| Wi-Fi | `ath11k` QCA6390 | Works on the tablet (2027-01-01): WPA2, DHCP, 7.2 MB/s, remote tools without a cable. macOS sees an Ethernet card: no Wi-Fi menu, no list | macOS's own Wi-Fi interface; joining again after a start |
+| Power key, sleep | `pm8941-pwrkey`, `s2idle` | Power key: backlight off and on, touches ignored in the dark (QEMU, 2026-12-31). macOS's display sleep switches the light off; the key or a touch wakes the display, and the lock screen can be unlocked (QEMU, 2026-12-31). No sleep of the machine: nothing could wake it | PSCI suspend with the key as wake source |
+| Charging | `0007` PM8150B charger | Written: charging stops when the battery is too hot, too cold or too full, and the input limit follows the source's Type-C resistor up to 3 A (`Charging.h`). Host test only | QEMU, then the tablet; USB PD contracts, watchdog |
+| Bluetooth | `hci_uart` QCA6390, UART6 | Written: `package/QcaBluetooth` loads the chip's firmware and gives macOS's own `bluetoothd` the serial line as `/dev/cu.BLTH`. QEMU (2026-12-31): `bluetoothd` starts the chip and its whole stack against `bluetooth_model.py`, and stays | The tablet; the chip's sleep; pairing a real keyboard, headphones |
+| Cover switch | `0081`, `0082` | Written; protocol tested against a made-up DSP only (`package/MacSensors`) | The tablet's sensor files in the root; sleep on closing, once the machine can sleep |
+| Speakers, microphones | `0013`, `0014`, `q6afe`, LPASS macros, WCD938x | Written, both ways: playback down to the amplifiers and the two microphones from the codec on (`package/QcomDsp`), and two devices for macOS's sound server (`package/MacSound`). QEMU: coreaudiod loads the plug-in and takes them as default output and input; no sample has been played yet | `afplay` in QEMU with Apple's mixer in the root, then the tablet |
+| Motion, light, compass | `hexagonrpcd`, `libssc` | Base written: `package/QcomDsp`, host test only | QRTR over GLINK, the DSP's file server, SSC |
+| Vibration | `0074` PM8150B haptics | Written: `Haptics.cpp`, run by `sysctl kern.tb_vibrate`. Compiled only; the QEMU model has no haptics block | Tablet; macOS itself has no service that would use it |
+| Video decoding | `iris` | Missing | VideoToolbox has no public driver interface: software decoding until then |
+| Cameras, autofocus | `camss`, `0010`–`0012` | Missing | CCI, CSIPHY, CSID, VFE, and an image pipeline; CMIO needs a plug-in |
+| Fingerprint | `0063` and libfprint driver | Missing | Matching runs in the vendor's secure program and in our own library; macOS's own Touch ID needs Apple's Secure Enclave, so this can only become an authorization plug-in |
+| USB host | `dwc3` | Written: `package/Tb371fcUsbHost` gives macOS's own xHCI driver the controllers as PCI functions. QEMU (2027-01-01): hub, keyboard, mouse and a stick attach; ⌘N and a letter from the USB keyboard reach TextEdit; the stick appears as `/dev/disk4`, nothing mounted it | The USB-C port: role from the PM8150B, 5 V to the device, and the console that uses the same port; FAT and exFAT |
+| DisplayPort | `0005` PS5169 | Missing | No display to test with here |
+| NPU | `npu/` | Missing | After the desktop; Core ML has no public backend interface |
+
+Parts that share a base: ADSP, SLPI and CDSP all need the same three things (loading a signed image through PAS, shared memory with GLINK, and QRTR or APR on top). The first two are in `package/QcomDsp`.
+
+## Interrupts
+
+Until 2026-12-31 every driver but the GPU's polled: the kernel hands shared interrupts to one hook, and the GPU's driver had taken it. `package/Tb371fcCpu/SharedInterrupts.cpp` sets it and gives single GIC lines to drivers (`tb371fc_interrupt_attach`), and pins of the TLMM to a waiting thread (`tb371fc_pin_wait`). A driver whose line cannot be attached polls as before.
+
+| Driver | Before | Now | Seen in |
+|---|---|---|---|
+| microSD (`GIC_SPI 204`) | sleeps of 1 ms, then asking | end of transfer; `sdcc2-poll=1` goes back | QEMU: 2 ms instead of 6.5 ms of waiting per read in a busy machine |
+| Keyboard cover (pin 110, low) | every 4 ms | interrupt | QEMU: attached; no key pressed yet |
+| Touch, pen (`Tb371fcTouchBoard.h`'s pin, rising) | every 2 ms | interrupt | Compiled: the QEMU model has no touch firmware |
+| DSP messages (`GIC_SPI 229`, IPCC) | every 1 to 5 ms | interrupt, and a look every 100 ms | Compiled; QEMU has no DSP |
+| Bluetooth (`GIC_SPI 607`, receiver of the serial engine) | every 1 to 5 ms | interrupt, and a look every 100 ms | QEMU (2027-01-01): 68 in 28 minutes with `bluetoothd` running; before `GENI_IRQ_EN` was set none came |
+| Wi-Fi (`GIC_SPI 141`, the root complex's MSI receiver) | every 1 ms | interrupt, else until the next timer | QEMU: 42 up to the firmware's start, where the model ends |
+| GPU (`GIC_SPI 300`) | interrupt through a hook of its own | the same through this layer | QEMU: "IRQ attach 0", 75 up to the desktop |
+| Buttons (`GIC_SPI 481`, PM8150 arbiter through PDC pin 1) | every 10 ms | both edges; then samples of 10 ms until the keys are at rest | QEMU (2026-12-31): volume up and down pressed through the model's `qom-set /machine/spmi/io volume-up-key true`, four events for two presses |
+| Sound and microphone periods (1 ms while they run) | | not converted | |
+
+The run of 2026-12-31 in QEMU with these drivers reached Finder's menu bar after about 700 s and the Dock after about 800 s of guest time, on 1024x768 of the panel. No watchdog bite. The Dock shows question marks for the apps that the root does not contain. Later the same day the whole desktop was there: wallpaper, menu bar with battery, network, control centre and clock, Dock, disk icon. With QEMU's faster TLB flushes (qemu-tb371fc #339) the Dock came after 288 s, the menu bar after 363 s and the wallpaper after 533 s. After the texel, point and derivative fixes in the GPU model (#340) and a pause in `WFE`, the whole desktop is there after 383 s and stays complete, and Calculator opens its window with all keys, the glass sidebar and the blur below the Dock. The counts can be read from `slots` in `SharedInterrupts.cpp` with a debugger. The tablet has not run it yet.
+
+## On the tablet, 2027-01-01
+
+The first start with all drivers that QEMU had (image v35, card at 50 MHz). Read from the USB console:
+
+| Part | Seen |
+|---|---|
+| Desktop | Wallpaper, menu bar, Dock, Finder; Calculator opens ([picture](images/tb371fc-macos-desktop-2027-01-01.png)). Eight processors |
+| ADSP, SLPI | Both start, report ready and hand over; channels for sound (`apr_audio_svc`), QRTR and fastrpc open |
+| Sound | No sound: the DSP answers the first question with a header of 32 bytes, and the driver expected 20 |
+| Sensors | `hexagonrpcd` attaches and has written its registry of files; no reading seen yet |
+| Bluetooth | Chip 0x400a0200 takes its firmware; `bluetoothd` ends with 1 about 30 s after each start |
+| Wi-Fi | The card takes its firmware and the start gets past the point where QEMU's model ends; then "failed to receive wmi service ready event" |
+| Charging | 500 mA input recognised, charging on |
+| Backlight | Both controllers answer, level 259 |
+| Touch | The controller answers and counts touches |
+
+Second start the same evening (image v37):
+
+| Part | Seen |
+|---|---|
+| Wi-Fi | Starts as `en1` and lists networks of both bands (`sysctl debug.tb371fc_wifi`). Not joined to one yet |
+| Sound | `afplay` runs in real time without an error from the DSP. Nobody has confirmed yet that it is heard |
+| Sensors | The cover's position is read |
+| Keyboard cover | The user types in TextEdit. Its Windows key and Esc are the consumer controls 0x390 and AC Back; Linux needs a hwdb entry for them |
+| Bluetooth | The chip stops answering after its setup |
+| Interrupt limit | XNU's built-in 625 us came back after the start and ended the first desktop after ten minutes. The device tree now gives `interrupt-masked-b` too |
+| Restart | `launchctl reboot halt`: 30 s, then "Halt/Restart Timed Out", and the tablet stood still until the power key was held. `PE_halt_restart` was empty; it is now PSCI SYSTEM_RESET / SYSTEM_OFF. In QEMU `launchctl reboot` ends cleanly in about 20 s; not seen on the tablet yet. `launchctl reboot halt` now switches the tablet off, so use `launchctl reboot` |
+
+## Touch and touchpad
+
+Seen working in QEMU on 2027-01-01 (host tests for the gestures). On the tablet the owner reports on 2027-01-02 (local time) that the pointer no longer springs back.
+
+![A finger held on the desktop opens the menu, with the wide spacing for fingers](images/tb371fc-macos-direct-touch-qemu-2027-01-01.png)
+
+- **Touch.** macOS 27 has direct touch in WindowServer: `WSModernSidecarEventProcessor` takes the events of a HID service with usage page 0x0d, usage 4 (or 1) and passes them to BackBoard's direct touch processor. "TB371FC multi-touch screen" is such a service with ten fingers. `tb371fc-touch-direct=1`, or `sysctl kern.tb_input="d 1"` while running, uses it; otherwise the fingers stay the pointer. The service must name its display (`displayUUID`; a built-in display has the fixed `37D8832A-2D66-02CA-B9F7-8F30A301B230`), or the log says "No display UUID for sender" and nothing is hit. In QEMU taps press the right keys of Calculator, a tap on the wallpaper shows the desktop, and a held finger opens the context menu.
+- **Touchpad of the cover.** It reports contacts like a Windows precision touchpad, and macOS reads those only from Apple's own pads. `Tb371fcTouchpad.h` makes a trackpad of them: move, tap, two-finger scroll with run-out, two-finger tap or click for the right button, and three fingers for Mission Control, program windows and spaces. In QEMU, `kern.tb_input="p ..."` moves the pointer; the other gestures have run in the host test only.
+  On the tablet the pointer sprang back during a stroke. `sysctl kern.tb_touchpad` showed one reason: single frames with a contact up to 2941 units
+  from the last (the pad is 2998 wide) within 34 ms, and a clock that the cover never fills in (790 of 793 frames repeat it). A frame that no finger
+  can have made, faster than 50 units a millisecond, now moves nothing and is counted as `jumps`. The second run on the tablet had no such frame in
+  799 and the pointer still sprang back, so the pad was not the whole cause. The display was: WindowServer moves the pointer from two threads, and
+  a swap with a lower number can be queued after a higher one. The display driver drew it, and the pointer went back for one frame. In QEMU
+  `kern.tb_input="g 60 5 2"` (a stroke at the pad's own rate) gave 7 such swaps in 127; `kern.tb_cursor_trace` shows the swaps with the places.
+  One line of `p` at a time is too slow to show it. The driver now keeps the place of the newest swap. It also puts the pointer's area together
+  before it shows it, and a swap that only moves the pointer copies nothing else: before, each move redrew the whole panel and the pointer was away
+  for that time. Not yet on the tablet.
+- **Keys.** The driver corrects the cover's report descriptor: the Windows key is Command, the key left of 1 is Escape. Ctrl stays Control, Alt is Option.
+
+### Big and little processors
+
+The kernel (`VMAPPLE` configuration) has one processor set and no notion of fast and slow processors. `choose_processor()` takes the lowest
+idle number, which is a Cortex-A55. Apple's performance controller steers it with two masks in the processor set (`perfcontrol_cpu_preferred_bitmask`,
+`perfcontrol_cpu_migration_bitmask`); nothing sets them here, and the kernel's setter is empty in this configuration. `ml_prefer_cpus()`
+(`patches/route-a-first-light-evidence-12377.patch`) sets them: the Cortex-A77 (4-7) first, and a thread that last ran on a Cortex-A55 moves when a
+Cortex-A77 is idle. A thread that never sleeps stays where it is. `sysctl kern.tb_big_cpus` shows and changes the mask; 0 gives the old order, to
+compare. The QEMU board of these tests starts processors 0-3 only, so there the mask is 0.
+
+On the tablet (2027-01-01, `xnu-desktop-v40`): a loop of 300000 additions in bash takes 1.1-1.3 s with the mask `0xf0` and 4.8-5.2 s with `0x0f`, so until
+now a thread could be four times slower by where it woke up. In the same run the GPU is at 670 MHz instead of 305 MHz (the earlier images
+named the lowest level), and a frame's copy to the panel takes about 4 ms (earlier 14 ms).
+
+## Memory shared with other processors
+
+Two starts on the tablet on 2027-01-01 ended at 34 s with "Unaligned kernel data abort", the first in `strlcpy` into the shared memory at `0x80900000`, the second in `memcpy` of the firmware's headers. Both times the memory was mapped as Device memory, where an unaligned access faults:
+
+- `kIOMapWriteCombineCache` gives Normal non-cacheable memory only inside `dram-base`/`dram-size` of the device tree's `chosen` node, and Device-GRE outside (`wimg_to_pte` in XNU's `pmap.c`). The tree named only XNU's own block from `0xc0000000`. It now names everything from `0x80000000`, where the shared memory and the DSPs' memory lie. Which memory XNU hands out does not change.
+- `kIOMapInhibitCache` always gives Device memory, also for XNU's own. Buffers that a driver copies to and from take `kIOMapWriteCombineCache`, as Linux's `dma_alloc_coherent` does.
+
+QEMU raises the same fault, but the test guest had run with `tb371fc-dsp=8`, which leaves this code out. With `smem-profile=reference-empty`, `-global qcom-tcsr-mutex.boot-unlocked-reference=on` and `tb371fc-dsp=1` both panics appear in QEMU at the same places.
+
+`scripts/route_a_first_light/qemu_firmware.S` now also says yes to the loader calls for the two DSPs, so that the guest writes the firmware to its place. That showed the next fault before the tablet did: the last segment of the ADSP's image is empty and names a place behind the end of the file, and the loader refused it. There is still no DSP in QEMU; what follows the start is tested on the tablet only.
+
+## USB host
+
+Boot-arg `tb371fc-usb-host`: 1 is the USB-C port, 2 the second controller, which is not connected on the tablet and serves the test in QEMU. With `dwc3-console=1` the USB-C port stays the computer's console, and the 1 is ignored.
+
+`UsbPort.c` starts clocks, high-speed PHY and host role with the values of Linux 7.3 (USB 2 speeds only). `HostBridge.cpp` derives a PCI bus from the user's IOPCIFamily, with one function whose memory window is the controller's; everything above is Apple's. What Apple's side needed:
+
+- **Roots of the collection.** Only kexts that are roots keep their IOKit personalities. Without IOUSBHostFamily as one, the controller waits for `AppleUSBHostResources` for ever. The list is `KEXTS` in `scripts/route_a_native_usb.py`.
+- **Three interrupters.** The driver refuses fewer. Only the first one's line is known to reach the GIC, so the others are looked at every millisecond while something is plugged in.
+- **A power tree.** XNU's own `IOPlatformExpert::PMRegisterDevice` hangs every device below the root domain, so a port could not keep its controller on: it was switched off 100 ms after the start. It now looks for the nearest provider that takes part (`patches/route-a-first-light-phase2a-12377.patch`), which changes the tree for all drivers.
+- **Three corrections in QEMU** (qemu-tb371fc #347): the hub flag in the slot context, no false port errors from the hub, more than one interrupter.

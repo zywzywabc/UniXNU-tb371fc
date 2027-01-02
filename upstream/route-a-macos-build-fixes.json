@@ -1,0 +1,145 @@
+{
+  "schema_version": 2,
+  "xnu_commit": "ac9718fb1af618d5ce8678d0dc6e8a58f252216f",
+  "base_source_inventory_sha256": "9bc72783208638c8f8e44d07e83b9a2fd29940aeb5963729983a14011150407b",
+  "scope": "Source-bound repairs after the independent 133-patch macOS preparation, three current PACGA/Sosetta header overlays and the staged TB371FC board-provider source closure: bounded Armv8-A PFZ try-lock, default-denied shared authorization state and an explicitly selected exit observer. Native GICv3 remains optional; the fileset repair is already prepared.",
+  "fixes": [
+    {
+      "id": "macos-extra-kernel-link-inputs",
+      "patch": "patches/route-a-macos-extra-link-archives.patch",
+      "patch_sha256": "ac5bd0027f6d334b054e82fc6dda6445ab4a20e83e56dace9257a3c2889e0fc5",
+      "reason": "The macOS profile does not select the source corecrypto archive branch, where the pinned builder otherwise consumes XNU_EXTRA_LD_ARCHIVES. Append the explicit XNU_EXTRA_KERNEL_LINK_INPUTS at every XNU kernel link recipe so the bootstrap stub and final board-provider archive are force-loaded without changing the pinned UniXNU builder or duplicating inputs in other profiles.",
+      "files": [
+        {
+          "path": "makedefs/MakeInc.kernel",
+          "before_sha256": "baed9a0526bae3e475c38fbdd12444f5e6d0496adaf60d5270c7ed871d4ff5f8",
+          "after_sha256": "a027dd0208bfe40358c8ec791b25e589cde199a3c38b5d871cf478655a5c3213"
+        }
+      ]
+    },
+    {
+      "id": "macos-pfz-armv8-trylock",
+      "patch": "patches/route-a-macos-pfz-armv8-trylock.patch",
+      "patch_sha256": "a53cd058d2516987b1d44a5f7182f6870e8ba7bd3c37b142bd3a5280180ca188",
+      "reason": "The first real macOS build failed at both PFZ CASA instructions under generic Armv8-A. Single-attempt LL/SC preserves the non-looping PFZ bound and delegates reservation failure to the existing public preemptible retry path.",
+      "files": [
+        {
+          "path": "osfmk/arm/commpage/commpage_asm.s",
+          "before_sha256": "25645c7ee8e6c6c3319f12e593409a63af03488bf7e8e9b312b77cbb49cae860",
+          "after_sha256": "21292c0aae63042e7569af8ee951bbfe4338b9b7709b18af0501fa1b0ca4ac8e"
+        }
+      ]
+    },
+    {
+      "id": "macos-optional-owner-hooks",
+      "patch": "patches/route-a-macos-optional-owner-hooks.patch",
+      "patch_sha256": "a577862e4f9f5066e296ae49a82a83b45c113739da5919d1a9ab4e6e074c765d",
+      "reason": "The first macOS link exposed VFS references to authorization state guarded by bsd_init.o-only flags and an absent optional board exit observer. Keep real authorization state initialized to deny, preserve all original audited updates, and explicitly gate the observer without a dummy provider.",
+      "files": [
+        {
+          "path": "bsd/kern/bsd_init.c",
+          "before_sha256": "c98c0c40c176c4d398c1e54a60fe260222143265b11681e608e15eff3060e952",
+          "after_sha256": "d12a88ac0a47d1748dd87b8c0650b685c362062f95352775a59baf216b3650ed"
+        },
+        {
+          "path": "bsd/kern/kern_exit.c",
+          "before_sha256": "07e1b756b26236f9cd3dcda4776b452a0a95bc4bf91b709ba6bc7b86b1b2521e",
+          "after_sha256": "4a197d0deac3c82b6317cf693624fd8aad6bbf98b2c9c146466995ae74adb6c7"
+        }
+      ]
+    },
+    {
+      "id": "native-gicv3-timer",
+      "feature": "native-gicv3",
+      "patch": "patches/route-a-native-gicv3-timer.patch",
+      "patch_sha256": "488604fa5a7983f54cc8c2e6da6495115459a957f3176da38214ecda9529bb43",
+      "reason": "Opt in to the native BCM2837 GICv3 Group 0 architectural timer. The runtime profile must retain ArmCpu CPU publication while skipping its legacy GIC setup.",
+      "files": [
+        {
+          "path": "pexpert/pexpert/arm64/BCM2837.h",
+          "before_sha256": "72f19d77aeae88bbf67c75091f0041388fc41192ee5181d49d238889929c8d51",
+          "after_sha256": "753d8288358b8fcaff64b1435b3c1fe7f94a03a497d81d24a2b68797f40b5b1d"
+        },
+        {
+          "path": "pexpert/pexpert/arm64/VMAPPLE.h",
+          "before_sha256": "e95763a8288b6b9879a7fe3ab541ee31f4d1f08e0b9b345ca2ee3c167153d5ee",
+          "after_sha256": "80b945fda2968b2083e2b50ece1a53f5d5c52f9160af0e512bb56508290f9307"
+        },
+        {
+          "path": "pexpert/pexpert/arm64/Makefile",
+          "before_sha256": "7c51f2c34fd0711b58184ad0fdbc5064d38d169b32ce1261c39e98965b3f9919",
+          "after_sha256": "09eb98f63c7272a64050878be0131f4f2e05981f874f3f58fc45e7994b7877f9"
+        },
+        {
+          "path": "pexpert/pexpert/arm64/gic_v3.h",
+          "before_sha256": null,
+          "after_sha256": "ff9d8eb95546c713aefe65cf0676984d887ff8524294461c82cfaad13fdaad0d",
+          "mode": 420
+        },
+        {
+          "path": "pexpert/arm/pe_identify_machine.c",
+          "before_sha256": "80ff81658a0fc10e4e216b4d74b6f73a0c398c3bb5e8088e2b23a84ea052d83b",
+          "after_sha256": "d6368bd49fbde3956ad4cd4e297cc9e579ad034360ac339c78f6a840781e4970"
+        },
+        {
+          "path": "osfmk/arm64/sleh.c",
+          "before_sha256": "518fef0e7c73e6ccaf75d4ac57677f951f35a5218b818dae0eca0e340bab58a5",
+          "after_sha256": "d170e9eda602237094e48d6ad3add86a9d535ac164775e3b5ded66a2655735bf"
+        }
+      ]
+    },
+    {
+      "id": "native-gicv3-fiq-spi",
+      "feature": "native-gicv3",
+      "patch": "patches/route-a-native-gicv3-fiq-spi-12377.patch",
+      "patch_sha256": "acb2b21d2df8902d791830364e0a778b3ec0eafd6c21b8f93f4cfaacf17bc3a0",
+      "reason": "On the native GICv3 target the kernel owns Group 0 and ArmCpu skips its GIC setup, so no Group 1 path delivers SPIs. The board-provider SPI controller configures its SPIs as Group 0 edges; sleh_fiq hands each acknowledged INTID from 32 to 1019 to the handler that controller sets, and keeps the timer path and the EOI unchanged.",
+      "files": [
+        {
+          "path": "osfmk/arm64/sleh.c",
+          "before_sha256": "d170e9eda602237094e48d6ad3add86a9d535ac164775e3b5ded66a2655735bf",
+          "after_sha256": "7af7ebcdc1e97595a02c18e0c324d6434ad8211e4f82c4fc943a738f7e1bdb43"
+        }
+      ]
+    },
+    {
+      "id": "native-geni-uart",
+      "feature": "native-gicv3",
+      "patch": "patches/route-a-native-geni-uart-12377.patch",
+      "patch_sha256": "1f02286cb88abcff8f6d1152b0dfc662d88595664446076adafaddf6e598c7da",
+      "reason": "Include the existing GENI backend and compatible entry in the native TB371FC macOS preparation.",
+      "files": [
+        {
+          "path": "pexpert/arm/pe_serial.c",
+          "before_sha256": "e603267e9b6948f8eedd59afb199d38a33621e44e91ba7a39f7aa42986cbd6b2",
+          "after_sha256": "e645614b875f65e1db144e82fb018f9335b2467aa60254d25dd3093af64a3fb9"
+        },
+        {
+          "path": "pexpert/pexpert/arm/protos.h",
+          "before_sha256": "b667af4a892e4ac96c76039a0e0771aa55c4ae80e6d065d4e11c36dedbf082cd",
+          "after_sha256": "7f9a18e48828791268f87a6c60d46d260df808e23d3861b3e3c1e3f0b64b8eb0"
+        },
+        {
+          "path": "pexpert/arm/pe_serial_geni.inc",
+          "before_sha256": null,
+          "after_sha256": "bf6d482ac3cd21e875287f322d6d10b2377a2c98e18f931165f8ff86785ff1e2",
+          "mode": 420
+        }
+      ]
+    },
+    {
+      "id": "macos-geni-console",
+      "feature": "native-gicv3",
+      "patch": "patches/route-a-macos-geni-console-12377.patch",
+      "patch_sha256": "0d2372aa8a89ac86e69e7d1d7e53817eab28141f67e348e6c8458a1e3cbe5d6d",
+      "reason": "Enable GENI only in pe_serial.o. Bound the outer ready wait on this polling UART, keep the first error and do not enter WFE or report a successful transmission on timeout.",
+      "files": [
+        {
+          "path": "pexpert/arm/pe_serial.c",
+          "before_sha256": "e645614b875f65e1db144e82fb018f9335b2467aa60254d25dd3093af64a3fb9",
+          "after_sha256": "2037333553583fa1234c227b8b6b6a69633334cd1ce90912ec6bb16846a1acc4"
+        }
+      ]
+    }
+  ]
+}
