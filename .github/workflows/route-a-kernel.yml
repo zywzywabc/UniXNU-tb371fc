@@ -1,0 +1,106 @@
+name: route-a-kernel
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: route-a-native
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            git patch flex bison bzip2 cpio rsync curl wget ca-certificates tcsh \
+            unifdef cmake clang lld mtools build-essential pkg-config ninja-build \
+            python3 python3-dev python3-venv xz-utils libssl-dev zlib1g-dev libbsd-dev uuid-dev \
+            llvm-dev libclang-dev device-tree-compiler
+          clang --version | head -1
+          llvm-config --version || true
+
+      - name: Fetch pinned sources
+        run: |
+          set -euo pipefail
+          W="$RUNNER_TEMP/route-a"
+          mkdir -p "$W"
+          git init -q "$W/unixnu"
+          git -C "$W/unixnu" remote add origin https://github.com/UniXNU/UniXNU.git
+          git -C "$W/unixnu" fetch -q --depth 1 origin 8542980d02b4d2cc5c32ee3542de1760b2562aac
+          git -C "$W/unixnu" checkout -q FETCH_HEAD
+          git init -q "$W/xnu"
+          git -C "$W/xnu" remote add origin https://github.com/apple-oss-distributions/xnu.git
+          git -C "$W/xnu" fetch -q --depth 1 origin ac9718fb1af618d5ce8678d0dc6e8a58f252216f
+          git -C "$W/xnu" checkout -q FETCH_HEAD
+          echo "W=$W" >> "$GITHUB_ENV"
+
+      - name: Build pinned custom clang
+        run: |
+          set -euo pipefail
+          python3 scripts/prepare_route_a_toolchain.py build-clang \
+            --unixnu-repository "$W/unixnu" \
+            --work-dir "$W/toolchain-work" \
+            --prefix "$W/toolchain" \
+            --host-cc clang --host-cxx clang++ --jobs 4
+
+      - name: Verify clang
+        run: |
+          set -euo pipefail
+          python3 scripts/prepare_route_a_toolchain.py verify-clang \
+            --clang "$W/toolchain/llvm/bin/clang" \
+            --output "$W/clang-verification"
+
+      - name: Prepare macOS kernel source
+        run: |
+          set -euo pipefail
+          python3 scripts/prepare_route_a_kernel.py \
+            --config configs/kernel-route-a-macos27.json \
+            --unixnu-repository "$W/unixnu" \
+            --xnu-repository "$W/xnu" \
+            --output "$W/prepared" \
+            --clang "$W/toolchain/llvm/bin/clang"
+
+      - name: Stage kernel build
+        run: |
+          set -euo pipefail
+          python3 scripts/run_route_a_kernel_build.py stage \
+            --profile macos27 \
+            --unixnu-repository "$W/unixnu" \
+            --prepared-kernel "$W/prepared" \
+            --work-dir "$W/kernel-build" \
+            --native-gicv3
+
+      - name: Build host tools
+        run: |
+          set -euo pipefail
+          sudo python3 scripts/prepare_route_a_toolchain.py host-tools \
+            --unixnu-repository "$W/unixnu" \
+            --work-dir "$W/toolchain-work" \
+            --sdk-root "$W/kernel-build/.cache/fakeroot" \
+            --llvm-config llvm-config --jobs 4
+
+      - name: Run kernel build
+        run: |
+          set -euo pipefail
+          python3 scripts/run_route_a_kernel_build.py run \
+            --work-dir "$W/kernel-build" \
+            --toolchain-work "$W/toolchain-work" \
+            --jobs 4
+
+      - name: Upload kernel build outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: route-a-kernel-build
+          path: |
+            ${{ env.W }}/kernel-build
+            ${{ env.W }}/clang-verification
+          retention-days: 7
